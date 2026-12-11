@@ -66,6 +66,21 @@ function pick(obj: any, keys: string[]): Record<string, any> {
 }
 
 
+// Each chain as its links by path parameter, a string or a record of kind
+// `param`: a model holding either form compares alike.
+function paramChains(ancestors: any): any {
+  if (!Array.isArray(ancestors)) {
+    return ancestors
+  }
+  return ancestors
+    .map((chain: any) => (Array.isArray(chain) ? chain : [chain])
+      .map((link: any) => 'string' === typeof link ? link :
+        'param' === link?.kind && 'string' === typeof link.entity ? link.entity : undefined)
+      .filter((ref: any) => null != ref))
+    .filter((chain: any[]) => 0 < chain.length)
+}
+
+
 // Keyed by path under `main.kit`, so a difference names where to look.
 function apiSurface(model: any): Record<string, any> {
   const kit = model?.main?.[KIT] || {}
@@ -85,7 +100,7 @@ function apiSurface(model: any): Record<string, any> {
       out['entity.' + name] = {
         id: ent.id,
         alias: ent.alias,
-        relations: { ancestors: ent.relations?.ancestors },
+        relations: { ancestors: paramChains(ent.relations?.ancestors) },
         fields: Object.fromEntries(Object.entries(ent.fields || {})
           .map(([key, field]) => [key, pick(field, FIELD_KEYS)])),
         op: Object.fromEntries(Object.entries(ent.op || {})

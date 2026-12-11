@@ -125,11 +125,13 @@ generating. Generation then refuses to write when the builder's model and that
 SDK's compiled model differ in what the SDK was generated from: an entity, an
 operation's routes, parameters and actions, a field's type or requiredness, the
 identity, the ancestors, the authentication or the servers. Titles and
-descriptions are not compared. It also refuses when the package name or version
-differ from the SDK's own `ts/package.json`, which is read rather than the name
-re-derived, because the SDK's generator may name packages by a rule this
-builder's does not share. Generated without the SDK fetched, it warns that the
-check did not run.
+descriptions are not compared. An ancestor is the entity a path parameter links
+to, held in `relations.ancestors` as a string or as a record of kind `param`,
+and the two forms compare alike; a link of any other kind is not compared. It
+also refuses when the package name or version differ from the SDK's own
+`ts/package.json`, which is read rather than the name re-derived, because the
+SDK's generator may name packages by a rule this builder's does not share.
+Generated without the SDK fetched, it warns that the check did not run.
 
 A symlinked SDK checkout, from `make sdk-src SDK_SRC_FROM=<path>`, is read as
 it is: `make sdk-src` never fetches or checks out a tag inside one.

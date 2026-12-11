@@ -1830,6 +1830,9 @@ describe('seneca-provider target, from its package', () => {
         'info.auth'],
       'the servers': [(kit) => { kit.info.servers = [{ url: 'https://api.example.com' }] },
         'info.servers[0]'],
+      'a link by path parameter': [(kit) => {
+        kit.entity.planet.relations = { ancestors: [[{ kind: 'param', entity: '$.main.kit.entity.star' }]] }
+      }, 'entity.planet.relations.ancestors[0]'],
     }
 
     for (const [what, [change, where]] of Object.entries(REFUSED)) {
@@ -1842,6 +1845,24 @@ describe('seneca-provider target, from its package', () => {
         ok(msg.includes(where), 'the refusal does not name ' + where + ': ' + msg)
       })
     }
+
+
+    test('a link of a kind other than a path parameter is not compared', async () => {
+      fetchSdk('2.3.4', (kit) => {
+        kit.entity.planet.relations = {
+          ancestors: [
+            [{ kind: 'segment', entity: '$.main.kit.entity.star' }],
+            [{ kind: 'query', via: 'star_id', entity: '$.main.kit.entity.star' },
+              { kind: 'body', via: 'star_id', entity: '$.main.kit.entity.star' }],
+            [{ kind: 'field', via: 'star_id', entity: '$.main.kit.entity.star' }],
+          ],
+          area: '$.main.kit.area.core',
+        }
+      })
+      const { files } = await generate(
+        "main: kit: target: 'seneca-provider': sdk: version: '2.3.4'")
+      ok(null != provided(files, 'package.json'), 'nothing generated')
+    })
 
 
     test('titles and descriptions are not compared', async () => {
@@ -3314,6 +3335,47 @@ describe('seneca-provider target, from its package', () => {
         })
       })
     }
+  })
+
+
+  // The comparison with the fetched SDK reads each chain's links by path
+  // parameter, held as strings or as records of kind `param`.
+  describe('apiSurface', () => {
+
+    const { apiSurface } = loadComponent('Standalone_seneca-provider.ts')
+
+    const PLANET = '$.main.kit.entity.planet'
+    const STAR = '$.main.kit.entity.star'
+    const param = (entity) => ({ kind: 'param', entity })
+    const OTHERS = [
+      { kind: 'segment', entity: STAR },
+      { kind: 'query', via: 'star_id', entity: STAR },
+      { kind: 'body', via: 'star_id', entity: STAR },
+      { kind: 'field', via: 'star_id', entity: STAR },
+    ]
+    const ancestors = (relations) => apiSurface({
+      main: { kit: { entity: { moon: { name: 'moon', ...(relations ? { relations } : {}) } } } },
+    })['entity.moon'].relations.ancestors
+
+    test('chains of strings are compared as the model holds them', () => {
+      deepStrictEqual(ancestors({ ancestors: [[STAR, PLANET], [PLANET]] }), [[STAR, PLANET], [PLANET]])
+      deepStrictEqual(ancestors({ ancestors: [] }), [])
+      strictEqual(ancestors({}), undefined)
+      strictEqual(ancestors(undefined), undefined)
+    })
+
+    test('a record of kind `param` compares as the string it stands for', () => {
+      deepStrictEqual(ancestors({ ancestors: [[param(STAR), param(PLANET)], [PLANET]] }),
+        [[STAR, PLANET], [PLANET]])
+    })
+
+    test('a link of any other kind is not compared, and a chain of them is no chain', () => {
+      deepStrictEqual(ancestors({
+        ancestors: [[OTHERS[0]], [OTHERS[1], param(STAR), OTHERS[2], param(PLANET)], [OTHERS[3]], [PLANET]],
+        area: '$.main.kit.area.core',
+      }), [[STAR, PLANET], [PLANET]])
+      deepStrictEqual(ancestors({ ancestors: OTHERS.map((link) => [link]) }), [])
+    })
   })
 
 
