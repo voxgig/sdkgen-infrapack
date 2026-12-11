@@ -141,6 +141,65 @@ describe('postman: derivation', () => {
   })
 
 
+  // An ancestor is the entity a path parameter links to: a string in the chain,
+  // or a record of kind `param`.
+  test('an ancestor is a link by path parameter, a string or a record, and no other kind', () => {
+    const REPO = '$.main.kit.entity.repo'
+    const LABEL = '$.main.kit.entity.label'
+    const PARAM = { kind: 'param', entity: REPO }
+    const others = (entity) => [
+      { kind: 'segment', entity },
+      { kind: 'query', via: 'label_id', entity },
+      { kind: 'body', via: 'label_id', entity },
+      { kind: 'field', via: 'label_id', entity },
+    ]
+    const cat = (ancestors) => catalogue(model({
+      issue: {
+        name: 'issue', id: { field: 'id', name: 'id' },
+        fields: { id: field('id'), title: field('title') },
+        relations: { ancestors, area: '$.main.kit.area.core' },
+        op: {
+          list: { name: 'list', points: [point('GET', '/repos/{owner}/{repo}/issues',
+            ['repos', '{owner}', '{repo}', 'issues'], {
+              g: { params: [param('owner', 'owner'), param('repo', 'repo')] },
+            })] },
+        },
+      },
+      label: {
+        name: 'label', id: { field: 'id', name: 'id' },
+        fields: { id: field('id'), name: field('name') },
+        op: { list: { name: 'list', points: [point('GET', '/labels', ['labels'])] } },
+      },
+      repo: {
+        name: 'repo',
+        id: { field: 'id', name: 'id', parts: ['owner', 'repo'], sep: '/', from: { owner: 'owner.login', repo: 'name' } },
+        fields: { id: field('id'), name: field('name'), owner: field('owner', '`$OBJECT`', false) },
+        op: { list: { name: 'list', points: [point('GET', '/repos', ['repos'])] } },
+      },
+    }))
+    const sentence = (c) => YAML.parse(
+      collectionFiles(c)['collections/Demo API/Issue/.resources/definition.yaml']).description.split('\n')[0]
+    const pathVars = (c) => requestsOf(c, 'issue')[0].pathVars.map((v) => [v.key, v.value])
+
+    const plain = cat([[REPO]])
+    deepStrictEqual(plain.entities.map((e) => e.name), ['repo', 'issue', 'label'], 'ancestors first')
+    deepStrictEqual(pathVars(plain), [['owner', '{{repo_owner}}'], ['repo', '{{repo_repo}}']])
+    ok(sentence(plain).startsWith('The **issue** entity, which belongs to a repo.'), sentence(plain))
+
+    deepStrictEqual(cat([[PARAM]]), plain, 'a `param` record reads unlike its string form')
+    const [segment, query, body, fieldLink] = others(LABEL)
+    deepStrictEqual(cat([[segment], [query, PARAM, body], [fieldLink]]), plain,
+      'links of other kinds beside it changed the catalogue')
+    deepStrictEqual(collectionFiles(cat([[segment], [query, PARAM, body], [fieldLink]])), collectionFiles(plain))
+
+    const unlinked = cat(others(REPO).map((link) => [link]))
+    deepStrictEqual(unlinked, cat([]), 'a link of another kind made an ancestor')
+    deepStrictEqual(unlinked.entities.map((e) => e.name), ['issue', 'label', 'repo'])
+    deepStrictEqual(pathVars(unlinked), [['owner', '{{owner}}'], ['repo', '{{repo}}']])
+    ok(sentence(unlinked).startsWith('The **issue** entity. '), sentence(unlinked))
+  })
+
+
   test('a composite key binds each part, and a list reads each from where the record holds it', () => {
     const cat = catalogue(model({
       repo: {

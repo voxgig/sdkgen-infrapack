@@ -75,12 +75,20 @@ function identity(ent: any): Part[] {
 }
 
 
+// A string is a link by path parameter, and so is a record of kind `param`.
+function paramLinkEntity(link: any): string {
+  const ref = 'string' === typeof link ? link :
+    'param' === link?.kind && 'string' === typeof link.entity ? link.entity : ''
+  return ref.replace(/^.*\./, '')
+}
+
+
 function ancestorsOf(ent: any, names: string[]): string[] {
   const chains = ent?.relations?.ancestors || []
   const out: string[] = []
   for (const chain of Array.isArray(chains) ? chains : []) {
     for (const link of Array.isArray(chain) ? chain : [chain]) {
-      const name = 'string' === typeof link ? link.replace(/^.*\./, '') : String(link?.name ?? '')
+      const name = paramLinkEntity(link)
       if (names.includes(name) && name !== ent.name && !out.includes(name)) out.push(name)
     }
   }
