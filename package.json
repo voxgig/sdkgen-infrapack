@@ -1,6 +1,6 @@
 {
   "name": "@voxgig/sdkgen-infrapack",
-  "version": "0.0.20",
+  "version": "0.0.21",
   "description": "Infrastructure targets for the Voxgig SDK Generator: Seneca provider, Postman collections.",
   "type": "commonjs",
   "license": "MIT",
