@@ -653,13 +653,34 @@ describe('postman: from the vendored definitions', { concurrency: true }, () => 
             .filter((p) => p.startsWith('collections/' + title + '/') && p.endsWith('.request.yaml'))
             .map((p) => p.split('/')[2]))]
 
+          // The stand-in seeds each collection with `<segment>-seed`, so a
+          // variable a route binds after a collection's segment names that
+          // record, whatever the entity is called.
+          const seeds = (folder) => {
+            const out = {}
+            for (const [p, text] of Object.entries(files)) {
+              if (!p.startsWith('collections/' + title + '/' + folder + '/') || !p.endsWith('.request.yaml')) continue
+              const doc = YAML.parse(text)
+              const segs = doc.url.replace(/^\{\{base\}\}/, '').replace(/\?.*$/, '').split('/')
+              for (const pv of doc.pathVariables || []) {
+                const at = segs.indexOf(':' + pv.key)
+                const ref = /^\{\{([A-Za-z0-9_-]+)\}\}$/.exec(String(pv.value))
+                const lit = 0 < at ? segs[at - 1] : ''
+                if (null != ref && '' !== lit && !lit.startsWith(':') && null == out[ref[1]]) {
+                  out[ref[1]] = lit + '-seed'
+                }
+              }
+            }
+            return out
+          }
+
           const runs = await Promise.all(folders.map((folder) => {
             const own = folder.toLowerCase() + '_id'
-            const vars = inputs(def.api)
+            const vars = { ...inputs(def.api), ...seeds(folder) }
             const remembers = Object.keys(files).some((p) =>
               p.startsWith('collections/' + title + '/' + folder + '/') && /\/(List|Create) /.test(p))
             if (remembers) delete vars[own]
-            else vars[own] = folder.toLowerCase() + '-seed'
+            else vars[own] ??= folder.toLowerCase() + '-seed'
             return run(def.api, 'postman/collections/' + title, vars, ['-i', folder])
           }))
           runs.forEach((res, i) => {

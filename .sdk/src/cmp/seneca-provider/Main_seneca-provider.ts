@@ -40,10 +40,10 @@ const CMD_OPS: Record<string, string[]> = {
 function cmdActions(ent: any, cmd: string): Record<string, string> {
   const ops = CMD_OPS[cmd] || []
 
-  // ACTIVE ops only, for the same reason `parentKeys` uses `entityOps`: an op
+  // ACTIVE ops only, for the same reason `parentKeys` uses `activeOps`: an op
   // the model marks `active: false` generates no SDK method, so an action
   // folded into it is not reachable and must not be advertised as if it were.
-  const live = entityOps(ent)
+  const live = activeOps(ent)
   const out: Record<string, string> = {}
 
   // `null == out[a.action]` on a plain object reads Object's PROTOTYPE for a
@@ -63,8 +63,29 @@ function cmdActions(ent: any, cmd: string): Record<string, string> {
 }
 
 
+const OP_ORDER = ['list', 'load', 'create', 'update', 'patch', 'remove']
+
+
+function onlyActionPoints(op: any): boolean {
+  const points: any[] = (op && op.points) || []
+  return 0 < points.length &&
+    points.every((pt: any) => null != (pt && pt.q && pt.q['$action']))
+}
+
+
+// The ops a cmd can reach. From sdkgen 4.45.0 `entityOps` leaves out an op
+// whose every route is an action, which a cmd still reaches with `action$`.
+function activeOps(ent: any): string[] {
+  const ops = (ent && ent.op) || {}
+  const plain: string[] = entityOps(ent)
+  return OP_ORDER.filter((opname: string) => plain.includes(opname) ||
+    (null != ops[opname] && false !== ops[opname].active && onlyActionPoints(ops[opname])))
+    .concat(plain.filter((opname: string) => !OP_ORDER.includes(opname)))
+}
+
+
 function canonicalOps(ent: any): string[] {
-  return entityOps(ent).filter((opname: string) => {
+  return activeOps(ent).filter((opname: string) => {
     const op = (ent.op || {})[opname]
     const points: any[] = (op && op.points) || []
 
@@ -76,11 +97,7 @@ function canonicalOps(ent: any): string[] {
 
 // The SDK sends an action-only op's action for the plain call.
 function actionOnlyOps(ent: any): string[] {
-  return entityOps(ent).filter((opname: string) => {
-    const points: any[] = ((ent.op || {})[opname] || {}).points || []
-    return 0 < points.length &&
-      points.every((pt: any) => null != (pt && pt.q && pt.q['$action']))
-  })
+  return activeOps(ent).filter((opname: string) => onlyActionPoints((ent.op || {})[opname]))
 }
 
 
@@ -284,7 +301,7 @@ function opParentKeys(ent: any, opname: string): string[] {
 function parentKeys(ent: any): string[] {
   const seen = new Set<string>()
 
-  for (const opname of entityOps(ent)) {
+  for (const opname of activeOps(ent)) {
     for (const key of opParentKeys(ent, opname)) {
       seen.add(key)
     }
@@ -400,7 +417,7 @@ const Main = cmp(function Main(props: any) {
       }
 
       const opParents: Record<string, string[]> = {}
-      for (const opname of entityOps(ent)) {
+      for (const opname of activeOps(ent)) {
         opParents[opname] = opParentKeys(ent, opname)
       }
 
@@ -411,7 +428,7 @@ const Main = cmp(function Main(props: any) {
         path: entityPath(ent),
         cls: entityClassName(ent, entityColl),
         // An action-only op is absent here; its actions stay reachable.
-        ops: entityOps(ent).filter((op: string) => !actiononly.includes(op)),
+        ops: activeOps(ent).filter((op: string) => !actiononly.includes(op)),
         actiononly,
         idf: entityIdField(ent),
         rk: recordKey(ent),

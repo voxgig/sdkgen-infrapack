@@ -1601,7 +1601,14 @@ describe('seneca-provider target, from its package', () => {
   // which has no `ts` target, and the SDK is a dependency released elsewhere.
   describe('a builder in the provider repository', () => {
 
-    const ROOTED = "main: kit: target: 'seneca-provider': output: root: true"
+    // What the README tells such a project to declare. The generator refuses a
+    // rooted target while the top phase would write the SDK repository's files.
+    const ROOTED = [
+      'main: kit: phase: top: active: false',
+      'main: kit: phase: build: active: false',
+      'main: kit: doc: active: false',
+      "main: kit: target: 'seneca-provider': output: root: true",
+    ].join('\n')
 
     // Rooted by the standard Root, or under seneca-provider/ by a test kit
     // whose default Root predates `output: root`.
@@ -3100,6 +3107,17 @@ describe('seneca-provider target, from its package', () => {
     })
 
 
+    const plainRoute = (ent, opname) =>
+      (ent.op?.[opname]?.points || []).some((p) => null == p.q?.['$action'])
+
+    // An op whose every route is an action: its cmd refuses a plain call.
+    const actionOnly = (ent, opname) =>
+      0 < (ent.op?.[opname]?.points || []).length && !plainRoute(ent, opname)
+
+    const refusal = (name, cmd, opname) => new RegExp(name + ' ' + cmd +
+      ': this API has no ' + opname + ' route for ' + name + ', only the action')
+
+
     // What a call must carry besides the record's own key: every required
     // route parameter of the entity's own operations.
     function parentsOf(ent) {
@@ -3143,7 +3161,8 @@ describe('seneca-provider target, from its package', () => {
           const want = {}
           for (const ent of Object.values(model.main.kit.entity)) {
             if (false === ent.active) continue
-            const ops = entityOps(ent)
+            const ops = [...entityOps(ent), ...Object.keys(ent.op || {})
+              .filter((o) => false !== ent.op[o].active && actionOnly(ent, o))]
             const cmds = Object.keys(CMD_OPS).filter((c) => CMD_OPS[c].some((o) => ops.includes(o)))
             if (0 < cmds.length) want[ent.name] = cmds
           }
@@ -3174,28 +3193,36 @@ describe('seneca-provider target, from its package', () => {
               }
             }
 
-            if (null != e.cmd.list) {
+            // A read or a remove whose only routes are actions refuses the plain call.
+            for (const cmd of ['list', 'load', 'remove']) {
+              if (null != e.cmd[cmd] && actionOnly(ent, cmd)) {
+                await rejects(() => e.cmd[cmd].action.call(self, entize, { q: { id: 'r1', ...parents }, ent: {} }),
+                  refusal(name, cmd, cmd), label + ' ' + cmd)
+              }
+            }
+
+            const loads = null != e.cmd.load && plainRoute(ent, 'load')
+            if (null != e.cmd.list && plainRoute(ent, 'list')) {
               const all = await call('list', { q: { ...parents }, ent: {} })
               ok(all.some((r) => 'r1' === String(r.id)), label + ' list: ' + JSON.stringify(all))
             }
-            if (null != e.cmd.load) {
+            if (loads) {
               const one = await call('load', { q: { id: 'r1', ...parents }, ent: {} })
               strictEqual(String(one?.id), 'r1', label + ' load: ' + JSON.stringify(one))
             }
             // A plain create, not a create whose only route is an action.
-            const creates = (ent.op?.create?.points || []).some((p) => null == p.q?.['$action'])
-            if (null != e.cmd.save && creates) {
+            if (null != e.cmd.save && plainRoute(ent, 'create')) {
               const { id, ...data } = recordOf(ent, parents)
               const made = await call('save', { q: {}, ent: { data$: () => ({ ...data }) } })
               ok(null != made?.id, label + ' create: ' + JSON.stringify(made))
-              if (null != e.cmd.load) {
+              if (loads) {
                 const back = await call('load', { q: { id: made.id, ...parents }, ent: {} })
                 strictEqual(String(back?.id), String(made.id), label + ' load after create')
               }
             }
-            if (null != e.cmd.remove) {
+            if (null != e.cmd.remove && plainRoute(ent, 'remove')) {
               await call('remove', { q: { id: 'r1', ...parents }, ent: {} })
-              if (null != e.cmd.load) {
+              if (loads) {
                 strictEqual(await call('load', { q: { id: 'r1', ...parents }, ent: {} }), null,
                   label + ' load after remove')
               }
@@ -3205,8 +3232,8 @@ describe('seneca-provider target, from its package', () => {
 
 
         // Taxonomy's domain has no create route of its own. Its `revoke` action
-        // is either filed as the create, which a plain save$ would send, or
-        // joins its update.
+        // is filed as the create, which a plain save$ would send, or joins its
+        // update, or is one of the actions that are all `taxon` has.
         test('a create whose only route is an action is refused, not sent', async () => {
           const { model, entity, sdk, Name, files } = built[def.api]
           const docs = Object.entries(files)
@@ -3218,7 +3245,7 @@ describe('seneca-provider target, from its package', () => {
             const points = ent.op?.create?.points || []
             if (0 === points.length || points.some((p) => null == p.q?.['$action'])) continue
 
-            const acts = points.map((p) => p.q['$action'])
+            const acts = [...new Set(points.map((p) => p.q['$action']))].sort()
             const parents = parentsOf(ent)
             const seed = { ...recordOf(ent, parents), id: 'r1' }
             const client = sdk.module[Name + 'SDK'].test({ entity: { [name]: { r1: seed } } })
@@ -3226,12 +3253,15 @@ describe('seneca-provider target, from its package', () => {
               (d) => d, { q: {}, ent: { data$: () => ({ ...data }) }, ...(extra || {}) })
 
             await rejects(() => save({ ...parents }), new RegExp(name +
-              ' save: this API has no create route for ' + name + ', only the action ' +
-              acts.join(', ') + '\\.'))
+              ' save: this API has no create route for ' + name + ', only the action' +
+              (1 < acts.length ? 's ' : ' ') + acts.join(', ') + '\\.'))
 
-            if (null != ent.op.update) {
+            if (plainRoute(ent, 'update')) {
               const back = await save(seed)
               strictEqual(String(back?.id), 'r1', def.api + ' ' + name + ' update')
+            }
+            else if (null != ent.op.update) {
+              await rejects(() => save(seed), refusal(name, 'save', '(create|update)'))
             }
 
             for (const act of acts) {
@@ -3251,7 +3281,15 @@ describe('seneca-provider target, from its package', () => {
           if ('taxonomy' === def.api) {
             const domain = model.main.kit.entity.domain
             const reference = String(files['seneca-provider/doc/reference.md'])
-            if (null != domain.op?.create) {
+            // From apidef 8.33.0 the domain routes are actions of `taxon`.
+            if (null == domain) {
+              deepStrictEqual(refused, ['taxon'])
+              ok(reference.includes('Throws unless `action$` names an action, as the only create ' +
+                'routes are the `kingdom`, `revoke` actions, and the only update route is the ' +
+                '`domain` action.'),
+              'the reference does not say a plain taxon save$ throws')
+            }
+            else if (null != domain.op?.create) {
               deepStrictEqual(refused, ['domain'])
               ok(reference.includes('Updated `domain`; ' +
                 'without an id it throws, as the only create route is the `revoke` action.'),
