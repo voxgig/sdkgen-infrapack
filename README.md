@@ -205,10 +205,24 @@ postman collection run "postman/collections/Solar System API flows" \
   --env-var planet_id=earth
 ```
 
-**Credentials stay out of the files.** The environment carries empty slots for
-`apikey`, and `secret` for HTTP Basic. Where the API exchanges a stored
-credential for a token, the collections make the exchange once a run, and take
-`access_token` as given when it is set.
+A flow that creates a record no request in the collections removes is still a
+flow of the collection, and running it leaves that record behind.
+`postman/README.md` lists such flows under a heading of their own, warns before
+the command that runs every flow, and gives one that runs only the flows that
+clean up after themselves, by naming their folders with `-i`.
+
+**Credentials stay out of the files.** The environment carries an empty slot
+for the one credential a run needs, and `secret` for HTTP Basic;
+`postman/README.md` names it. With the API key, that is `apikey`, sent where
+the API's scheme puts it. Where the project's model switches the SDK's token
+exchange on (`main: kit: feature: secrets: config: options: exchange: active:
+true`), the collections make the exchange once a run, as the SDK does, and take
+`access_token` as given when it is set: the client-credentials grant asks for
+`client_id` and `client_secret`, and the refresh grant for `refresh_token`,
+sent in the media type and fields the token endpoint declares. Where the
+definition at hand does not declare them, the collections make no exchange and
+ask for `access_token`. With the exchange off, no exchange is written, even
+where the definition describes a token endpoint.
 
 **Requests come from the model**, so they send what the SDK sends: the same
 routes, parameters under the definition's names, and the credential where the

@@ -87,6 +87,7 @@ function model(entity, opts = {}) {
         entity,
         flow: opts.flow || {},
         ...(opts.config ? { config: opts.config } : {}),
+        ...(opts.feature ? { feature: opts.feature } : {}),
       },
     },
   }
@@ -266,6 +267,97 @@ describe('postman: derivation', () => {
 
     deepStrictEqual(requestsOf(cat, 'badge').map((r) => r.title), ['Load badge', 'Award badge'])
     deepStrictEqual(requestsOf(cat, 'badge')[1].body, { to: 'example' })
+  })
+
+
+  test('a flow that creates what it cannot remove stays in the collection, listed apart from what is left out', () => {
+    const cat = catalogue(model({
+      note: {
+        name: 'note', id: { field: 'id', name: 'id' },
+        fields: { id: field('id'), text: field('text') },
+        op: {
+          create: { name: 'create', points: [point('POST', '/note', ['note'], { bf: ['text'] })] },
+          list: { name: 'list', points: [point('GET', '/note', ['note'])] },
+          load: { name: 'load', points: [point('GET', '/note/{id}', ['note', '{id}'], { g: { params: [param('id')] } })] },
+        },
+      },
+      tag: {
+        name: 'tag', id: { field: 'id', name: 'id' },
+        fields: { id: field('id') },
+        op: {
+          list: { name: 'list', points: [point('GET', '/tag', ['tag'])] },
+        },
+      },
+    }, { flow: {
+      BasicNoteFlow: { name: 'BasicNoteFlow', entity: 'note', step: [
+        { o: 'create', i: { ref: 'note_ref01' } }, { o: 'list' }, { o: 'load' }, { o: 'remove' },
+      ] },
+      BasicTagFlow: { name: 'BasicTagFlow', entity: 'tag', step: [{ o: 'list' }] },
+    } }))
+
+    deepStrictEqual(cat.flows.map((f) => [f.name, f.leaves]), [['BasicNoteFlow', true], ['BasicTagFlow', false]])
+    deepStrictEqual(cat.flows[0].steps.map((s) => s.op), ['create', 'list', 'load'])
+    ok(!cat.notes.some((n) => 'BasicNoteFlow' === n.flow && 'remove' !== n.op), JSON.stringify(cat.notes))
+
+    const files = collectionFiles(cat)
+    ok(null != files['collections/Demo API flows/BasicNoteFlow/1. Create note.request.yaml'], Object.keys(files).join('\n'))
+
+    const readme = files['README.md']
+    const section = (heading) => {
+      const at = readme.indexOf('\n## ' + heading + '\n')
+      ok(0 <= at, 'no section ' + heading + ':\n' + readme)
+      const rest = readme.slice(at + 1)
+      const end = rest.indexOf('\n## ', 1)
+      return -1 === end ? rest : rest.slice(0, end)
+    }
+    ok(/`BasicNoteFlow`/.test(section('These flows create records they cannot remove')), readme)
+    ok(!/BasicTagFlow/.test(section('These flows create records they cannot remove')), readme)
+    ok(!/BasicNoteFlow`?: the flow creates/.test(readme), readme)
+    ok(!/no route to remove/.test(readme), readme)
+    ok(/`note` `BasicNoteFlow` `remove`: step left out/.test(section('Not in these collections')), readme)
+
+    const warning = readme.indexOf('Running every flow leaves records behind')
+    const only = readme.indexOf('-i "BasicTagFlow"')
+    const all = readme.lastIndexOf('postman collection run "postman/collections/Demo API flows" \\\n  --environment')
+    ok(0 < warning && warning < only && only < all, readme)
+    ok(!/-i "BasicNoteFlow"/.test(readme), readme)
+    ok(/creates a note that no request/.test(YAML.parse(
+      files['collections/Demo API flows/BasicNoteFlow/.resources/definition.yaml']).description))
+  })
+
+
+  test('an action on two operations names the operation in each request, and an action on one does not', () => {
+    const cat = catalogue(model({
+      widget: {
+        name: 'widget', id: { field: 'id', name: 'id' },
+        fields: { id: field('id'), name: field('name') },
+        op: {
+          list: { name: 'list', points: [
+            point('GET', '/widgets', ['widgets']),
+            point('GET', '/archived/widgets', ['archived', 'widgets'], { q: { $action: 'archived' } }),
+          ] },
+          load: { name: 'load', points: [
+            point('GET', '/widgets/{widget_id}', ['widgets', '{id}'], { g: { params: [param('id', 'widget_id')] } }),
+            point('GET', '/archived/widgets/{widget_id}', ['archived', 'widgets', '{id}'], {
+              g: { params: [param('id', 'widget_id')] }, q: { $action: 'archived', exist: ['id'] },
+            }),
+          ] },
+          update: { name: 'update', points: [point('POST', '/widgets/{widget_id}/polish', ['widgets', '{id}', 'polish'], {
+            g: { params: [param('id', 'widget_id')] }, q: { $action: 'polish', exist: ['id'] }, bf: [],
+          })] },
+        },
+      },
+    }))
+
+    const titles = requestsOf(cat, 'widget').map((r) => r.title)
+    deepStrictEqual(titles.slice().sort(),
+      ['Archived list widgets', 'Archived load widget', 'List widgets', 'Load widget', 'Polish widget'])
+    ok(!titles.some((t) => / \(\d+\)$/.test(t)), titles.join(', '))
+    deepStrictEqual(requestsOf(cat, 'widget').filter((r) => 'archived' === r.action).map((r) => [r.title, r.op]),
+      [['Archived list widgets', 'list'], ['Archived load widget', 'load']])
+    const files = Object.keys(collectionFiles(cat)).filter((p) => p.startsWith('collections/Demo API/Widget/'))
+    ok(files.includes('collections/Demo API/Widget/Archived list widgets.request.yaml'), files.join('\n'))
+    ok(files.includes('collections/Demo API/Widget/Archived load widget.request.yaml'), files.join('\n'))
   })
 
 
@@ -751,4 +843,186 @@ describe('postman: from the vendored definitions', { concurrency: true }, () => 
       })
     })
   }
+})
+
+
+// --- the credential and the token exchange ----------------------------------
+
+describe('postman: credentials', () => {
+
+  const BEARER = { in: 'header', name: 'Authorization', prefix: 'Bearer', type: 'http' }
+  const EXCHANGE = { method: 'POST', path: 'oauth/token', response: 'access_token' }
+  const thing = {
+    thing: {
+      name: 'thing', id: { field: 'id', name: 'id' }, fields: { id: field('id') },
+      op: { list: { name: 'list', points: [point('GET', '/thing', ['thing'])] } },
+    },
+  }
+  const secrets = (exchange) => ({ secrets: { name: 'secrets', active: true, config: { options: { exchange } } } })
+  const withExchange = (on, exchange = EXCHANGE, extra = {}) => model(thing, {
+    info: { auth: undefined, security: { ...BEARER, exchange } },
+    feature: secrets({ active: on, grant: 'refresh_token', path: 'auth/token', request: 'refresh_token', ...extra }),
+  })
+
+  // A token endpoint as the issue's definition declares it: a form, with a
+  // required grant_type that takes a refresh token.
+  const tokenDef = (content) => ({
+    operation: (m, p) => 'POST' === m && '/oauth/token' === p ?
+      { protocol: 'http', requestBody: { content } } : undefined,
+  })
+  const FORM_TOKEN = tokenDef({
+    'application/x-www-form-urlencoded': { schema: {
+      type: 'object', required: ['grant_type'],
+      properties: {
+        grant_type: { type: 'string', enum: ['authorization_code', 'refresh_token'] },
+        code: { type: 'string' },
+        refresh_token: { type: 'string' },
+      },
+    } },
+  })
+
+  const files = (cat) => collectionFiles(cat)
+  const definition = (cat) => YAML.parse(files(cat)['collections/Demo API/.resources/definition.yaml'])
+  const envKeys = (cat) => YAML.parse(files(cat)['environments/demo.environment.yaml']).values.map((v) => v.key)
+  const flows = (cat) => YAML.parse(files(cat)['collections/Demo API flows/.resources/definition.yaml'])
+  const flowCat = (m, resolved) => {
+    m.main.kit.flow = { BasicThingFlow: { name: 'BasicThingFlow', entity: 'thing', step: [{ o: 'list' }] } }
+    return catalogue(m, resolved)
+  }
+
+
+  test('with the exchange off, the key itself is sent as the scheme declares and nothing is traded', () => {
+    const cat = flowCat(withExchange(false), FORM_TOKEN)
+    const { id, name, ...auth } = definition(cat).auth[0]
+    deepStrictEqual(auth, { type: 'bearer', credentials: { token: '{{apikey}}' } })
+    strictEqual(definition(cat).scripts, undefined)
+    strictEqual(flows(cat).scripts, undefined)
+    deepStrictEqual(envKeys(cat), ['base', 'apikey'])
+    const readme = files(cat)['README.md']
+    ok(readme.includes('The credential a run needs is `apikey`, which each request sends as the bearer token.'), readme)
+    ok(!/access_token|refresh_token/.test(readme), readme)
+    ok(readme.includes('--env-var apikey=...'), readme)
+
+    const absent = flowCat(model(thing, { info: { auth: undefined, security: { ...BEARER, exchange: EXCHANGE } } }))
+    strictEqual(definition(absent).scripts, undefined, 'an exchange without the secrets feature ran')
+    deepStrictEqual(envKeys(absent), ['base', 'apikey'])
+  })
+
+
+  test('with the exchange on, the token endpoint is sent the media type and fields it declares', () => {
+    const cat = flowCat(withExchange(true), FORM_TOKEN)
+    const { id, name, ...auth } = definition(cat).auth[0]
+    deepStrictEqual(auth, { type: 'bearer', credentials: { token: '{{access_token}}' } })
+
+    for (const doc of [definition(cat), flows(cat)]) {
+      const code = doc.scripts[0].code
+      ok(code.includes('url: pm.variables.replaceIn("{{base}}/oauth/token")'), code)
+      ok(code.includes('header: { "Content-Type": "application/x-www-form-urlencoded" }'), code)
+      ok(code.includes('body: { mode: "urlencoded", urlencoded: [{ key: "grant_type", value: "refresh_token" }, ' +
+        '{ key: "refresh_token", value: pm.variables.get("refresh_token") }] }'), code)
+      ok(code.includes('if (!given("access_token") && given("refresh_token")'), code)
+      ok(!code.includes('apikey') && !code.includes('application/json'), code)
+    }
+    deepStrictEqual(envKeys(cat), ['base', 'refresh_token'])
+    const readme = files(cat)['README.md']
+    ok(readme.includes('The credential a run needs is `refresh_token`. Once a run, the collections\n' +
+      'trade it at `POST {{base}}/oauth/token`, sending `application/x-www-form-urlencoded`,'), readme)
+    ok(readme.includes('--env-var refresh_token=...'), readme)
+    ok(!readme.includes('apikey'), readme)
+
+    const json = flowCat(withExchange(true), tokenDef({
+      'application/json': { schema: { type: 'object', required: ['refresh_token'], properties: { refresh_token: { type: 'string' } } } },
+    }))
+    ok(definition(json).scripts[0].code.includes('header: { "Content-Type": "application/json" },\n' +
+      '    body: { mode: "raw", raw: JSON.stringify({ "refresh_token": pm.variables.get("refresh_token") }) }'),
+    definition(json).scripts[0].code)
+  })
+
+
+  test('the client-credentials grant sends a form and the client\'s own id and secret', () => {
+    const cat = flowCat(withExchange(true, { ...EXCHANGE, grant: 'client_credentials', scope: 'things:read' }))
+    const code = definition(cat).scripts[0].code
+    ok(code.includes('"Content-Type": "application/x-www-form-urlencoded", "Authorization": "Basic " + ' +
+      'btoa(form(pm.variables.get("client_id")) + ":" + form(pm.variables.get("client_secret")))'), code)
+    ok(code.includes('urlencoded: [{ key: "grant_type", value: "client_credentials" }, { key: "scope", value: "things:read" }]'), code)
+    deepStrictEqual(envKeys(cat), ['base', 'client_id', 'client_secret'])
+    ok(files(cat)['README.md'].includes('The credentials a run needs are `client_id` and `client_secret`.'),
+      files(cat)['README.md'])
+  })
+
+
+  test('where the model does not carry what the token endpoint takes, no exchange is written and a token is asked for', () => {
+    const cases = [
+      [undefined, 'the definition at hand does not declare what its token endpoint takes'],
+      [tokenDef({ 'application/x-www-form-urlencoded': { schema: { type: 'object', required: ['grant_type'],
+        properties: { grant_type: { enum: ['authorization_code'] }, refresh_token: {} } } } }),
+      'its token endpoint takes no `grant_type` of `refresh_token`'],
+      [tokenDef({ 'application/json': { schema: { type: 'object', required: ['refresh_token', 'client_id'],
+        properties: { refresh_token: {}, client_id: {} } } } }),
+      'its token endpoint requires `client_id`, which the model gives no value for'],
+    ]
+    for (const [resolved, why] of cases) {
+      const cat = flowCat(withExchange(true), resolved)
+      strictEqual(definition(cat).scripts, undefined, why)
+      strictEqual(flows(cat).scripts, undefined, why)
+      const { id, name, ...auth } = definition(cat).auth[0]
+      deepStrictEqual(auth, { type: 'bearer', credentials: { token: '{{access_token}}' } })
+      deepStrictEqual(envKeys(cat), ['base', 'access_token'])
+      const readme = files(cat)['README.md']
+      ok(readme.includes('The credential a run needs is `access_token`, which each request sends as the bearer token.'), readme)
+      ok(readme.includes(why), readme)
+      ok(readme.includes('Buy a token at `POST {{base}}/oauth/token` and give it as `access_token`.'), readme)
+    }
+  })
+
+
+  test('in Postman, the exchange buys the token the requests then send', { skip: noCli }, async () => {
+    const Http = require('node:http')
+    const seen = []
+    const server = Http.createServer((req, res) => {
+      let body = ''
+      req.on('data', (d) => { body += d })
+      req.on('end', () => {
+        seen.push({ method: req.method, url: req.url, type: req.headers['content-type'] ?? '',
+          authorization: req.headers.authorization ?? '', body })
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify('/oauth/token' === req.url ? { access_token: 'tok-1' } : [{ id: 't1' }]))
+      })
+    })
+    await new Promise((done) => server.listen(0, '127.0.0.1', done))
+    const base = 'http://127.0.0.1:' + server.address().port
+    const dir = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'postman-exchange-'))
+    try {
+      const runs = [
+        [flowCat(withExchange(true), FORM_TOKEN), ['refresh_token=r 1']],
+        [flowCat(withExchange(true, { ...EXCHANGE, grant: 'client_credentials' })), ['client_id=c!1', 'client_secret=s 2']],
+        [flowCat(withExchange(false), FORM_TOKEN), ['apikey=key-1']],
+      ]
+      const got = []
+      for (const [i, [cat, vars]] of runs.entries()) {
+        const root = Path.join(dir, String(i))
+        for (const [p, text] of Object.entries(collectionFiles(cat))) {
+          Fs.mkdirSync(Path.dirname(Path.join(root, p)), { recursive: true })
+          Fs.writeFileSync(Path.join(root, p), text)
+        }
+        seen.length = 0
+        const res = await postman(['collection', 'run', 'collections/Demo API', '--env-var', 'base=' + base,
+          ...vars.flatMap((v) => ['--env-var', v])], root)
+        strictEqual(res.code, 0, res.out.slice(-2000))
+        got.push(seen.map((s) => [s.method, s.url, s.type, s.authorization, s.body]))
+      }
+      deepStrictEqual(got, [
+        [['POST', '/oauth/token', 'application/x-www-form-urlencoded', '', 'grant_type=refresh_token&refresh_token=r%201'],
+          ['GET', '/thing', '', 'Bearer tok-1', '']],
+        [['POST', '/oauth/token', 'application/x-www-form-urlencoded',
+          'Basic ' + Buffer.from('c%211:s+2').toString('base64'), 'grant_type=client_credentials'],
+        ['GET', '/thing', '', 'Bearer tok-1', '']],
+        [['GET', '/thing', '', 'Bearer key-1', '']],
+      ])
+    }
+    finally {
+      server.close()
+      Fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

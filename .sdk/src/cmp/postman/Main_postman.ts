@@ -22,6 +22,22 @@ const Main = cmp(function Main(props: any) {
     })
   }
 
+  if (null != cat.auth?.unsent) {
+    ctx$.log?.warn?.({
+      point: 'postman-no-exchange',
+      target: target.name,
+      note: 'the token exchange is on, and the collections do not make it: ' + cat.auth.unsent.why,
+    })
+  }
+
+  for (const f of cat.flows.filter((f: any) => f.leaves)) {
+    ctx$.log?.warn?.({
+      point: 'postman-leaves-records',
+      target: target.name,
+      note: f.name + ': creates a ' + f.entity + ' record that no request in the collections removes',
+    })
+  }
+
   emit(collectionFiles(cat))
 })
 

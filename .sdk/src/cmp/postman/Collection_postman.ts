@@ -50,20 +50,33 @@ function authDoc(auth: any, scope: string): any[] | undefined {
 }
 
 
-// The stored credential is exchanged for a token once a run, and only when
-// no token was given.
+// The credential is exchanged for a token once a run, and only when no token
+// was given, by the request the token endpoint declares.
 function exchangeScript(auth: any, guarded: boolean): string[] {
   if (null == auth?.exchange) return []
   const x = auth.exchange
+  const value = (v: string) => /^\{\{[^{}]+\}\}$/.test(v) ? 'pm.variables.get(' + js(v.slice(2, -2)) + ')' : js(v)
+  const client = 'client_credentials' === x.grant
+  const form = 'application/x-www-form-urlencoded' === x.media
+  const header = [js('Content-Type') + ': ' + js(x.media),
+    ...(client ? ['"Authorization": "Basic " + btoa(form(pm.variables.get("client_id")) + ":" + ' +
+      'form(pm.variables.get("client_secret")))'] : [])]
+  const body = form ?
+    '{ mode: "urlencoded", urlencoded: [' + x.fields.map(([k, v]: [string, string]) =>
+      '{ key: ' + js(k) + ', value: ' + value(v) + ' }').join(', ') + '] }' :
+    '{ mode: "raw", raw: JSON.stringify({ ' + x.fields.map(([k, v]: [string, string]) =>
+      js(k) + ': ' + value(v)).join(', ') + ' }) }'
   return [
     'const given = (name) => { const v = pm.variables.get(name); return null != v && "" !== v }',
-    'if (!given("access_token") && given("apikey")' +
+    ...(client ? ['const form = (v) => encodeURIComponent(v).replace(/[!\'()~]/g, (c) => "%" + ' +
+      'c.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g, "+")'] : []),
+    'if (!given("access_token") && ' + auth.credentials.map((c: string) => 'given(' + js(c) + ')').join(' && ') +
       (guarded ? ' && "true" !== String(pm.variables.get("getonly")).toLowerCase()' : '') + ') {',
     '  pm.sendRequest({',
-    '    url: pm.variables.replaceIn("{{base}}/' + String(x.path).replace(/^\//, '') + '"),',
+    '    url: pm.variables.replaceIn(' + js(x.target) + '),',
     '    method: ' + js(x.method) + ',',
-    '    header: { "Content-Type": "application/json" },',
-    '    body: { mode: "raw", raw: JSON.stringify({ ' + js(x.request) + ': pm.variables.get("apikey") }) },',
+    '    header: { ' + header.join(', ') + ' },',
+    '    body: ' + body + ',',
     '  }, (err, res) => {',
     '    if (!err && res.code < 300) pm.variables.set("access_token", res.json()?.[' + js(x.response) + '])',
     '  })',
@@ -220,9 +233,11 @@ function referenceFiles(cat: any, root: string, files: Record<string, string>): 
 // sending a URL with an unset variable in it. `strict` decides whether a
 // blocked step fails the run, and `getonly` sends nothing but GET requests.
 function guardScript(cat: any, needs: string[]): string[] {
+  const creds: string[] = cat.auth?.credentials || []
   const credential = null == cat.auth ? [] : null != cat.auth.exchange ?
-    ['if (!given("access_token") && (getonly || !given("apikey"))) missing.unshift("apikey or access_token")'] :
-    ['if (!given("apikey")) missing.unshift("apikey")']
+    ['if (!given("access_token") && (getonly || !' + creds.map((c) => 'given(' + js(c) + ')').join(' || !') +
+      ')) missing.unshift(' + js(creds.join(' and ') + ' or access_token') + ')'] :
+    ['if (!given(' + js(creds[0]) + ')) missing.unshift(' + js(creds[0]) + ')']
   return [
     'const given = (name) => { const v = pm.variables.get(name); return null != v && "" !== v }',
     'const flag = (name, dflt) => given(name) ? "true" === String(pm.variables.get(name)).toLowerCase() : dflt',
@@ -387,7 +402,8 @@ function flowFiles(cat: any, root: string, files: Record<string, string>): void 
     files[dir + '/.resources/definition.yaml'] = yaml({
       $kind: 'collection',
       id: uuid(cat.name + '/flows/' + flow.name),
-      description: 'The `' + flow.name + '` flow of **' + flow.entity + '**.',
+      description: 'The `' + flow.name + '` flow of **' + flow.entity + '**.' + (flow.leaves ?
+        ' It creates a ' + flow.entity + ' that no request in these collections removes, so a run leaves it behind.' : ''),
       order: (fi + 1) * 1000,
     })
 
@@ -412,9 +428,8 @@ function environmentFile(cat: any): { name: string, values: any[] } {
   const values: { key: string, value: string }[] = [{ key: 'base', value: cat.server.base }]
   for (const v of cat.server.variables) values.push({ key: v.name, value: String(v.value ?? '') })
   if (null != cat.auth) {
-    values.push({ key: 'apikey', value: '' })
+    for (const name of cat.auth.credentials) values.push({ key: name, value: '' })
     if ('basic' === cat.auth.kind) values.push({ key: 'secret', value: '' })
-    if (null != cat.auth.exchange) values.push({ key: 'access_token', value: '' })
   }
   for (const i of inputs(requests)) {
     if (undefined === i.example && !values.some((v) => v.key === i.name)) {
@@ -425,12 +440,77 @@ function environmentFile(cat: any): { name: string, values: any[] } {
 }
 
 
+// What a run is given to authenticate, and what the collections do with it.
+function credentialText(auth: any): string[] {
+  if (null == auth) return []
+  const where = 'cookie' === auth.in ? 'in the `' + auth.name + '` cookie' :
+    'query' === auth.in ? 'as the `' + auth.name + '` query parameter' :
+      'basic' === auth.kind ? 'as the user name of HTTP Basic, with `secret` as its password where the API asks for one' :
+        'bearer' === auth.kind ? 'as the bearer token' : 'in the `' + auth.name + '` header'
+  const vars = auth.credentials.map((c: string) => '`' + c + '`').join(' and ')
+  const needs = (1 < auth.credentials.length ? 'The credentials a run needs are ' : 'The credential a run needs is ') + vars
+  if ('apikey' === auth.token) {
+    return [needs + ', which each request sends ' + where + '.']
+  }
+  if (null != auth.exchange) {
+    return [needs + '. Once a run, the collections',
+      'trade ' + (1 < auth.credentials.length ? 'them' : 'it') + ' at `' + auth.exchange.method + ' ' +
+      auth.exchange.target + '`, sending `' + auth.exchange.media + '`,',
+      'for an access token, which each request sends ' + where + '. Give `access_token`',
+      'instead to send a token you already hold: the collections then trade nothing.']
+  }
+  return [needs + ', which each request sends ' + where + '. The model switches the',
+    'token exchange on, but the collections do not make it: ' + (auth.unsent?.why ?? 'it cannot be sent') + '.',
+    'Buy a token at `' + auth.unsent?.method + ' ' + auth.unsent?.target + '` and give it as `access_token`.']
+}
+
+
+const LEAVES_HEADING = 'These flows create records they cannot remove'
+
+
 function readme(cat: any, refdir: string, flowdir: string, envfile: string): string {
   const env = environmentFile(cat)
   const given = env.values.filter((v: any) => '' === v.value).map((v: any) => v.key)
   for (const name of flowRecords(cat)) if (!given.includes(name)) given.push(name)
-  const run = 'postman collection run "postman/' + flowdir + '" \\\n  --environment postman/' + envfile +
+  const run = (folders: string[]) => 'postman collection run "postman/' + flowdir + '"' +
+    folders.map((f: string) => ' \\\n  -i ' + js(f)).join('') +
+    ' \\\n  --environment postman/' + envfile +
     given.map((name: string) => ' \\\n  --env-var ' + name + '=...').join('')
+  const leaving = cat.flows.filter((f: any) => f.leaves)
+  const clean = cat.flows.filter((f: any) => !f.leaves).map((f: any) => safe(f.name))
+  const anchor = '#' + LEAVES_HEADING.toLowerCase().replace(/[^a-z0-9 -]/g, '').replace(/ /g, '-')
+  const running = 0 === leaving.length ? [
+    'Open the folder that holds `postman/` in Postman to use them, or run the flows',
+    'from it with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/):',
+    '',
+    '```bash',
+    run([]),
+    '```',
+  ] : [
+    'Open the folder that holds `postman/` in Postman to use them, or run the flows',
+    'from it with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/).',
+    '',
+    '**Running every flow leaves records behind.**',
+    (1 === leaving.length ? 'One flow creates records' : leaving.length + ' flows create records') +
+    ' that no request in these collections removes: see',
+    '[' + LEAVES_HEADING + '](' + anchor + ').',
+    ...(0 < clean.length ? [
+      'Each flow is a folder of the flows collection, so to run only the flows that',
+      'clean up after themselves, name their folders with `-i`:',
+      '',
+      '```bash',
+      run(clean),
+      '```',
+      '',
+      'To run every flow, those that leave records included:',
+    ] : [
+      'No flow here cleans up after itself, so every run leaves records behind:',
+    ]),
+    '',
+    '```bash',
+    run([]),
+    '```',
+  ]
   const lines = [
     '# ' + cat.title + ': Postman collections',
     '',
@@ -445,13 +525,9 @@ function readme(cat: any, refdir: string, flowdir: string, envfile: string): str
       ['| `' + flowdir + '/` | the model\'s entity flows, runnable in order |'] : []),
     '| `' + envfile + '` | the server, the credential and the inputs a run is given |',
     '',
-    'Open the folder that holds `postman/` in Postman to use them, or run the flows',
-    'from it with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/):',
+    ...running,
     '',
-    '```bash',
-    run,
-    '```',
-    '',
+    ...(null == cat.auth ? [] : [...credentialText(cat.auth), '']),
     'A request addresses a record through its entity\'s variable, which a list or a',
     'create in the reference collection remembers: `{{' +
     (cat.entities[0]?.parts[0]?.variable ?? 'id') + '}}` for the first entity here.',
@@ -460,6 +536,15 @@ function readme(cat: any, refdir: string, flowdir: string, envfile: string): str
     'credentials out of the environment file: give them at run time, or as local',
     'values in Postman.',
   ]
+  if (0 < leaving.length) {
+    lines.push('', '## ' + LEAVES_HEADING, '',
+      'Each of these flows is in the flows collection and runs with the rest. It creates',
+      'a record and no request in these collections removes it, so running it against a',
+      'live account leaves that record behind.', '')
+    for (const f of leaving) {
+      lines.push('- `' + f.name + '` creates a `' + f.entity + '` record')
+    }
+  }
   if (0 < cat.notes.length) {
     lines.push('', '## Not in these collections', '')
     for (const n of cat.notes) {
