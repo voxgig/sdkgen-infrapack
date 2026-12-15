@@ -652,14 +652,9 @@ function flowOf(env: any, flow: any, ent: any): any {
     })
   })
 
-  if (made && !steps.some((s: any) => 'remove' === s.o && null != primary('remove'))) {
-    env.notes.push({
-      entity: ent.name, flow: flow.name,
-      note: 'the flow creates a record it has no route to remove',
-    })
-  }
+  const leaves = out.some((s: any) => 'create' === s.op) && !out.some((s: any) => 'remove' === s.op)
 
-  return { name: String(flow.name), entity: ent.name, ref, steps: out }
+  return { name: String(flow.name), entity: ent.name, ref, leaves, steps: out }
 }
 
 

@@ -22,6 +22,14 @@ const Main = cmp(function Main(props: any) {
     })
   }
 
+  for (const f of cat.flows.filter((f: any) => f.leaves)) {
+    ctx$.log?.warn?.({
+      point: 'postman-leaves-records',
+      target: target.name,
+      note: f.name + ': creates a ' + f.entity + ' record that no request in the collections removes',
+    })
+  }
+
   emit(collectionFiles(cat))
 })
 

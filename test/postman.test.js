@@ -269,6 +269,62 @@ describe('postman: derivation', () => {
   })
 
 
+  test('a flow that creates what it cannot remove stays in the collection, listed apart from what is left out', () => {
+    const cat = catalogue(model({
+      note: {
+        name: 'note', id: { field: 'id', name: 'id' },
+        fields: { id: field('id'), text: field('text') },
+        op: {
+          create: { name: 'create', points: [point('POST', '/note', ['note'], { bf: ['text'] })] },
+          list: { name: 'list', points: [point('GET', '/note', ['note'])] },
+          load: { name: 'load', points: [point('GET', '/note/{id}', ['note', '{id}'], { g: { params: [param('id')] } })] },
+        },
+      },
+      tag: {
+        name: 'tag', id: { field: 'id', name: 'id' },
+        fields: { id: field('id') },
+        op: {
+          list: { name: 'list', points: [point('GET', '/tag', ['tag'])] },
+        },
+      },
+    }, { flow: {
+      BasicNoteFlow: { name: 'BasicNoteFlow', entity: 'note', step: [
+        { o: 'create', i: { ref: 'note_ref01' } }, { o: 'list' }, { o: 'load' }, { o: 'remove' },
+      ] },
+      BasicTagFlow: { name: 'BasicTagFlow', entity: 'tag', step: [{ o: 'list' }] },
+    } }))
+
+    deepStrictEqual(cat.flows.map((f) => [f.name, f.leaves]), [['BasicNoteFlow', true], ['BasicTagFlow', false]])
+    deepStrictEqual(cat.flows[0].steps.map((s) => s.op), ['create', 'list', 'load'])
+    ok(!cat.notes.some((n) => 'BasicNoteFlow' === n.flow && 'remove' !== n.op), JSON.stringify(cat.notes))
+
+    const files = collectionFiles(cat)
+    ok(null != files['collections/Demo API flows/BasicNoteFlow/1. Create note.request.yaml'], Object.keys(files).join('\n'))
+
+    const readme = files['README.md']
+    const section = (heading) => {
+      const at = readme.indexOf('\n## ' + heading + '\n')
+      ok(0 <= at, 'no section ' + heading + ':\n' + readme)
+      const rest = readme.slice(at + 1)
+      const end = rest.indexOf('\n## ', 1)
+      return -1 === end ? rest : rest.slice(0, end)
+    }
+    ok(/`BasicNoteFlow`/.test(section('These flows create records they cannot remove')), readme)
+    ok(!/BasicTagFlow/.test(section('These flows create records they cannot remove')), readme)
+    ok(!/BasicNoteFlow`?: the flow creates/.test(readme), readme)
+    ok(!/no route to remove/.test(readme), readme)
+    ok(/`note` `BasicNoteFlow` `remove`: step left out/.test(section('Not in these collections')), readme)
+
+    const warning = readme.indexOf('Running every flow leaves records behind')
+    const only = readme.indexOf('-i "BasicTagFlow"')
+    const all = readme.lastIndexOf('postman collection run "postman/collections/Demo API flows" \\\n  --environment')
+    ok(0 < warning && warning < only && only < all, readme)
+    ok(!/-i "BasicNoteFlow"/.test(readme), readme)
+    ok(/creates a note that no request/.test(YAML.parse(
+      files['collections/Demo API flows/BasicNoteFlow/.resources/definition.yaml']).description))
+  })
+
+
   test('an action on two operations names the operation in each request, and an action on one does not', () => {
     const cat = catalogue(model({
       widget: {

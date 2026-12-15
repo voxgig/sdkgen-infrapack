@@ -387,7 +387,8 @@ function flowFiles(cat: any, root: string, files: Record<string, string>): void 
     files[dir + '/.resources/definition.yaml'] = yaml({
       $kind: 'collection',
       id: uuid(cat.name + '/flows/' + flow.name),
-      description: 'The `' + flow.name + '` flow of **' + flow.entity + '**.',
+      description: 'The `' + flow.name + '` flow of **' + flow.entity + '**.' + (flow.leaves ?
+        ' It creates a ' + flow.entity + ' that no request in these collections removes, so a run leaves it behind.' : ''),
       order: (fi + 1) * 1000,
     })
 
@@ -425,12 +426,52 @@ function environmentFile(cat: any): { name: string, values: any[] } {
 }
 
 
+const LEAVES_HEADING = 'These flows create records they cannot remove'
+
+
 function readme(cat: any, refdir: string, flowdir: string, envfile: string): string {
   const env = environmentFile(cat)
   const given = env.values.filter((v: any) => '' === v.value).map((v: any) => v.key)
   for (const name of flowRecords(cat)) if (!given.includes(name)) given.push(name)
-  const run = 'postman collection run "postman/' + flowdir + '" \\\n  --environment postman/' + envfile +
+  const run = (folders: string[]) => 'postman collection run "postman/' + flowdir + '"' +
+    folders.map((f: string) => ' \\\n  -i ' + js(f)).join('') +
+    ' \\\n  --environment postman/' + envfile +
     given.map((name: string) => ' \\\n  --env-var ' + name + '=...').join('')
+  const leaving = cat.flows.filter((f: any) => f.leaves)
+  const clean = cat.flows.filter((f: any) => !f.leaves).map((f: any) => safe(f.name))
+  const anchor = '#' + LEAVES_HEADING.toLowerCase().replace(/[^a-z0-9 -]/g, '').replace(/ /g, '-')
+  const running = 0 === leaving.length ? [
+    'Open the folder that holds `postman/` in Postman to use them, or run the flows',
+    'from it with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/):',
+    '',
+    '```bash',
+    run([]),
+    '```',
+  ] : [
+    'Open the folder that holds `postman/` in Postman to use them, or run the flows',
+    'from it with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/).',
+    '',
+    '**Running every flow leaves records behind.**',
+    (1 === leaving.length ? 'One flow creates records' : leaving.length + ' flows create records') +
+    ' that no request in these collections removes: see',
+    '[' + LEAVES_HEADING + '](' + anchor + ').',
+    ...(0 < clean.length ? [
+      'Each flow is a folder of the flows collection, so to run only the flows that',
+      'clean up after themselves, name their folders with `-i`:',
+      '',
+      '```bash',
+      run(clean),
+      '```',
+      '',
+      'To run every flow, those that leave records included:',
+    ] : [
+      'No flow here cleans up after itself, so every run leaves records behind:',
+    ]),
+    '',
+    '```bash',
+    run([]),
+    '```',
+  ]
   const lines = [
     '# ' + cat.title + ': Postman collections',
     '',
@@ -445,12 +486,7 @@ function readme(cat: any, refdir: string, flowdir: string, envfile: string): str
       ['| `' + flowdir + '/` | the model\'s entity flows, runnable in order |'] : []),
     '| `' + envfile + '` | the server, the credential and the inputs a run is given |',
     '',
-    'Open the folder that holds `postman/` in Postman to use them, or run the flows',
-    'from it with the [Postman CLI](https://learning.postman.com/docs/postman-cli/postman-cli-overview/):',
-    '',
-    '```bash',
-    run,
-    '```',
+    ...running,
     '',
     'A request addresses a record through its entity\'s variable, which a list or a',
     'create in the reference collection remembers: `{{' +
@@ -460,6 +496,15 @@ function readme(cat: any, refdir: string, flowdir: string, envfile: string): str
     'credentials out of the environment file: give them at run time, or as local',
     'values in Postman.',
   ]
+  if (0 < leaving.length) {
+    lines.push('', '## ' + LEAVES_HEADING, '',
+      'Each of these flows is in the flows collection and runs with the rest. It creates',
+      'a record and no request in these collections removes it, so running it against a',
+      'live account leaves that record behind.', '')
+    for (const f of leaving) {
+      lines.push('- `' + f.name + '` creates a `' + f.entity + '` record')
+    }
+  }
   if (0 < cat.notes.length) {
     lines.push('', '## Not in these collections', '')
     for (const n of cat.notes) {

@@ -205,6 +205,12 @@ postman collection run "postman/collections/Solar System API flows" \
   --env-var planet_id=earth
 ```
 
+A flow that creates a record no request in the collections removes is still a
+flow of the collection, and running it leaves that record behind.
+`postman/README.md` lists such flows under a heading of their own, warns before
+the command that runs every flow, and gives one that runs only the flows that
+clean up after themselves, by naming their folders with `-i`.
+
 **Credentials stay out of the files.** The environment carries empty slots for
 `apikey`, and `secret` for HTTP Basic. Where the API exchanges a stored
 credential for a token, the collections make the exchange once a run, and take
