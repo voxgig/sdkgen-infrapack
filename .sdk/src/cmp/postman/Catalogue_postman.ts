@@ -232,25 +232,105 @@ function textOf(model: any): any {
 }
 
 
-function authOf(model: any): any {
+const FORM = 'application/x-www-form-urlencoded'
+const CLIENT_GRANT = 'client_credentials'
+const REFRESH_GRANT = 'refresh_token'
+
+
+// The token exchange as the SDK makes it: off unless the project's model
+// switches it on, its settings the definition's over the feature's defaults.
+function exchangeSettings(model: any): any {
+  const kit = model?.main?.[KIT] || {}
+  const secrets = kit.feature?.secrets
+  const configured = secrets?.config?.options?.exchange
+  if (null == secrets || false === secrets.active || true !== configured?.active) return null
+  const { active, ...declared } = kit.info?.security?.exchange || {}
+  const x = { ...configured, ...declared }
+  return {
+    grant: CLIENT_GRANT === x.grant ? CLIENT_GRANT : REFRESH_GRANT,
+    method: String(x.method || 'POST').toUpperCase(),
+    path: String(x.path || 'auth/token').replace(/^\/+/, ''),
+    url: 'string' === typeof x.url ? x.url : '',
+    request: String(x.request || 'refresh_token'),
+    response: String(x.response || 'access_token'),
+    scope: 'string' === typeof x.scope ? x.scope : '',
+  }
+}
+
+
+// What the token endpoint takes, as the definition declares it: the media
+// type and each field, or why the collection cannot send it.
+function tokenRequest(x: any, resolved: any): { media?: string, fields?: [string, string][], why?: string } {
+  if (CLIENT_GRANT === x.grant) {
+    return { media: FORM, fields: [['grant_type', CLIENT_GRANT], ...('' === x.scope ? [] : [['scope', x.scope]])] as [string, string][] }
+  }
+  let facts: any
+  try {
+    facts = '' === x.url && 'function' === typeof resolved?.operation ?
+      resolved.operation(x.method, '/' + x.path) : undefined
+  }
+  catch (err: any) {
+    facts = undefined
+  }
+  const content = facts?.requestBody?.content
+  if (null == content || 'object' !== typeof content) {
+    return { why: 'the definition at hand does not declare what its token endpoint takes' }
+  }
+  const media = Object.keys(content).find((m) => /json/i.test(m)) ??
+    Object.keys(content).find((m) => FORM === m.toLowerCase())
+  if (null == media) {
+    return { why: 'its token endpoint takes `' + Object.keys(content).join('`, `') + '`, which the collection does not send' }
+  }
+  const schema = content[media]?.schema || {}
+  const props = null != schema.properties && 'object' === typeof schema.properties ? schema.properties : null
+  const fields: [string, string][] = []
+  const grant = props?.grant_type
+  if (null != grant) {
+    if (Array.isArray(grant.enum) && !grant.enum.includes(REFRESH_GRANT)) {
+      return { why: 'its token endpoint takes no `grant_type` of `' + REFRESH_GRANT + '`' }
+    }
+    fields.push(['grant_type', REFRESH_GRANT])
+  }
+  if (null != props && null == props[x.request]) {
+    return { why: 'its token endpoint takes no `' + x.request + '` field' }
+  }
+  fields.push([x.request, '{{refresh_token}}'])
+  const unknown = (Array.isArray(schema.required) ? schema.required : [])
+    .filter((name: string) => !fields.some(([k]) => k === name))
+  if (0 < unknown.length) {
+    return { why: 'its token endpoint requires `' + unknown.join('`, `') + '`, which the model gives no value for' }
+  }
+  return { media: /json/i.test(media) ? 'application/json' : FORM, fields }
+}
+
+
+function authOf(model: any, resolved?: any): any {
   if (!isAuthActive(model)) return null
   const where = resolveAuthIn(model)
   const name = resolveAuthName(model)
   const prefix = resolveAuthPrefix(model)
-  const x = model?.main?.[KIT]?.info?.security?.exchange
-  const exchange = null != x && 'object' === typeof x && null != x.path ? {
-    method: String(x.method || 'POST').toUpperCase(),
-    path: String(x.path),
-    request: String(x.request || 'refresh_token'),
-    response: String(x.response || 'access_token'),
-  } : null
   const kind = 'header' === where && isHttpBasicAuth(model) ? 'basic' :
     'header' === where && 'authorization' === name.toLowerCase() &&
       'bearer' === String(prefix).toLowerCase() ? 'bearer' :
       'cookie' === where ? 'cookie' : 'apikey'
+
+  const x = exchangeSettings(model)
+  const sent = null == x ? null : tokenRequest(x, resolved)
+  const exchange = null == sent?.media ? null : {
+    ...x,
+    media: sent.media,
+    fields: sent.fields,
+    target: '' !== x.url ? x.url : '{{base}}/' + x.path,
+  }
+  const credentials = null == x ? ['apikey'] : null == exchange ? ['access_token'] :
+    CLIENT_GRANT === x.grant ? ['client_id', 'client_secret'] : ['refresh_token']
+
   return {
-    kind, in: where, name, prefix, exchange,
-    token: null != exchange ? 'access_token' : 'apikey',
+    kind, in: where, name, prefix, exchange, credentials,
+    token: null == x ? 'apikey' : 'access_token',
+    unsent: null != x && null == exchange ? {
+      method: x.method, target: '' !== x.url ? x.url : '{{base}}/' + x.path, why: sent?.why,
+    } : undefined,
   }
 }
 
@@ -667,7 +747,7 @@ function catalogue(model: any, resolved?: any): any {
 
   const env: any = {
     names, notes, resolved,
-    auth: authOf(model),
+    auth: authOf(model, resolved),
     identity: {} as Record<string, Part[]>,
     ancestors: {} as Record<string, string[]>,
   }

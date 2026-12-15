@@ -24,6 +24,8 @@ A blocked flow step is skipped, never thrown: Postman still sends a request whos
 
 Credentials are environment slots only, and an exchanged token is a run-scoped variable, so no script writes a secret where Postman saves it to a file.
 
+The token exchange follows the SDK's: it is written only where the project's model switches it on, and the refresh grant sends what the definition declares for the token endpoint. The model records neither that endpoint's media type nor its `grant_type`, so without the definition the collections ask for a token rather than guess at the request.
+
 Ids are derived from what each file names, so regenerating an unchanged model rewrites nothing.
 
 Sources: [postman main](.sdk/src/cmp/postman/Main_postman.ts), [derivation](.sdk/src/cmp/postman/Catalogue_postman.ts), [collections](.sdk/src/cmp/postman/Collection_postman.ts).

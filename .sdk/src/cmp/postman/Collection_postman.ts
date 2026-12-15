@@ -50,20 +50,33 @@ function authDoc(auth: any, scope: string): any[] | undefined {
 }
 
 
-// The stored credential is exchanged for a token once a run, and only when
-// no token was given.
+// The credential is exchanged for a token once a run, and only when no token
+// was given, by the request the token endpoint declares.
 function exchangeScript(auth: any, guarded: boolean): string[] {
   if (null == auth?.exchange) return []
   const x = auth.exchange
+  const value = (v: string) => /^\{\{[^{}]+\}\}$/.test(v) ? 'pm.variables.get(' + js(v.slice(2, -2)) + ')' : js(v)
+  const client = 'client_credentials' === x.grant
+  const form = 'application/x-www-form-urlencoded' === x.media
+  const header = [js('Content-Type') + ': ' + js(x.media),
+    ...(client ? ['"Authorization": "Basic " + btoa(form(pm.variables.get("client_id")) + ":" + ' +
+      'form(pm.variables.get("client_secret")))'] : [])]
+  const body = form ?
+    '{ mode: "urlencoded", urlencoded: [' + x.fields.map(([k, v]: [string, string]) =>
+      '{ key: ' + js(k) + ', value: ' + value(v) + ' }').join(', ') + '] }' :
+    '{ mode: "raw", raw: JSON.stringify({ ' + x.fields.map(([k, v]: [string, string]) =>
+      js(k) + ': ' + value(v)).join(', ') + ' }) }'
   return [
     'const given = (name) => { const v = pm.variables.get(name); return null != v && "" !== v }',
-    'if (!given("access_token") && given("apikey")' +
+    ...(client ? ['const form = (v) => encodeURIComponent(v).replace(/[!\'()~]/g, (c) => "%" + ' +
+      'c.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g, "+")'] : []),
+    'if (!given("access_token") && ' + auth.credentials.map((c: string) => 'given(' + js(c) + ')').join(' && ') +
       (guarded ? ' && "true" !== String(pm.variables.get("getonly")).toLowerCase()' : '') + ') {',
     '  pm.sendRequest({',
-    '    url: pm.variables.replaceIn("{{base}}/' + String(x.path).replace(/^\//, '') + '"),',
+    '    url: pm.variables.replaceIn(' + js(x.target) + '),',
     '    method: ' + js(x.method) + ',',
-    '    header: { "Content-Type": "application/json" },',
-    '    body: { mode: "raw", raw: JSON.stringify({ ' + js(x.request) + ': pm.variables.get("apikey") }) },',
+    '    header: { ' + header.join(', ') + ' },',
+    '    body: ' + body + ',',
     '  }, (err, res) => {',
     '    if (!err && res.code < 300) pm.variables.set("access_token", res.json()?.[' + js(x.response) + '])',
     '  })',
@@ -220,9 +233,11 @@ function referenceFiles(cat: any, root: string, files: Record<string, string>): 
 // sending a URL with an unset variable in it. `strict` decides whether a
 // blocked step fails the run, and `getonly` sends nothing but GET requests.
 function guardScript(cat: any, needs: string[]): string[] {
+  const creds: string[] = cat.auth?.credentials || []
   const credential = null == cat.auth ? [] : null != cat.auth.exchange ?
-    ['if (!given("access_token") && (getonly || !given("apikey"))) missing.unshift("apikey or access_token")'] :
-    ['if (!given("apikey")) missing.unshift("apikey")']
+    ['if (!given("access_token") && (getonly || !' + creds.map((c) => 'given(' + js(c) + ')').join(' || !') +
+      ')) missing.unshift(' + js(creds.join(' and ') + ' or access_token') + ')'] :
+    ['if (!given(' + js(creds[0]) + ')) missing.unshift(' + js(creds[0]) + ')']
   return [
     'const given = (name) => { const v = pm.variables.get(name); return null != v && "" !== v }',
     'const flag = (name, dflt) => given(name) ? "true" === String(pm.variables.get(name)).toLowerCase() : dflt',
@@ -413,9 +428,8 @@ function environmentFile(cat: any): { name: string, values: any[] } {
   const values: { key: string, value: string }[] = [{ key: 'base', value: cat.server.base }]
   for (const v of cat.server.variables) values.push({ key: v.name, value: String(v.value ?? '') })
   if (null != cat.auth) {
-    values.push({ key: 'apikey', value: '' })
+    for (const name of cat.auth.credentials) values.push({ key: name, value: '' })
     if ('basic' === cat.auth.kind) values.push({ key: 'secret', value: '' })
-    if (null != cat.auth.exchange) values.push({ key: 'access_token', value: '' })
   }
   for (const i of inputs(requests)) {
     if (undefined === i.example && !values.some((v) => v.key === i.name)) {
@@ -423,6 +437,31 @@ function environmentFile(cat: any): { name: string, values: any[] } {
     }
   }
   return { name: cat.name, values: values.map((v) => ({ ...v, enabled: true })) }
+}
+
+
+// What a run is given to authenticate, and what the collections do with it.
+function credentialText(auth: any): string[] {
+  if (null == auth) return []
+  const where = 'cookie' === auth.in ? 'in the `' + auth.name + '` cookie' :
+    'query' === auth.in ? 'as the `' + auth.name + '` query parameter' :
+      'basic' === auth.kind ? 'as the user name of HTTP Basic, with `secret` as its password where the API asks for one' :
+        'bearer' === auth.kind ? 'as the bearer token' : 'in the `' + auth.name + '` header'
+  const vars = auth.credentials.map((c: string) => '`' + c + '`').join(' and ')
+  const needs = (1 < auth.credentials.length ? 'The credentials a run needs are ' : 'The credential a run needs is ') + vars
+  if ('apikey' === auth.token) {
+    return [needs + ', which each request sends ' + where + '.']
+  }
+  if (null != auth.exchange) {
+    return [needs + '. Once a run, the collections',
+      'trade ' + (1 < auth.credentials.length ? 'them' : 'it') + ' at `' + auth.exchange.method + ' ' +
+      auth.exchange.target + '`, sending `' + auth.exchange.media + '`,',
+      'for an access token, which each request sends ' + where + '. Give `access_token`',
+      'instead to send a token you already hold: the collections then trade nothing.']
+  }
+  return [needs + ', which each request sends ' + where + '. The model switches the',
+    'token exchange on, but the collections do not make it: ' + (auth.unsent?.why ?? 'it cannot be sent') + '.',
+    'Buy a token at `' + auth.unsent?.method + ' ' + auth.unsent?.target + '` and give it as `access_token`.']
 }
 
 
@@ -488,6 +527,7 @@ function readme(cat: any, refdir: string, flowdir: string, envfile: string): str
     '',
     ...running,
     '',
+    ...(null == cat.auth ? [] : [...credentialText(cat.auth), '']),
     'A request addresses a record through its entity\'s variable, which a list or a',
     'create in the reference collection remembers: `{{' +
     (cat.entities[0]?.parts[0]?.variable ?? 'id') + '}}` for the first entity here.',
