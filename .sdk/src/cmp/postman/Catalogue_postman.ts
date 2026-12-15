@@ -556,19 +556,31 @@ function referenceRequests(env: any, ent: any): any[] {
     acts.forEach((pt: any) => actions.push({ opname, pt }))
   }
 
+  const actionOps: Record<string, Set<string>> = {}
+  for (const opname of ordered) {
+    for (const pt of pointsOf({ ...env, notes: [] }, ent, opname).actions) {
+      const name = String(pt.q['$action'])
+      actionOps[name] ??= new Set()
+      actionOps[name].add(opname)
+    }
+  }
+  const actionTitle = (opname: string, pt: any) => {
+    const name = String(pt.q['$action'])
+    return cap(name) + ' ' + (1 < actionOps[name].size ?
+      opTitle(ent, opname).replace(/^./, (c) => c.toLowerCase()) : ent.name)
+  }
+
   // Actions come before the removal, so a folder run in order addresses a
   // record that still exists.
   ordered.filter((o) => 'remove' !== o).forEach(canonical)
   for (const { opname, pt } of actions.splice(0).sort((a, b) =>
     String(a.pt.q['$action']) < String(b.pt.q['$action']) ? -1 : 1)) {
-    const title = cap(String(pt.q['$action'])) + ' ' + ent.name
-    out.push(requestOf(env, ent, opname, pt, unique(titles, title), mode))
+    out.push(requestOf(env, ent, opname, pt, unique(titles, actionTitle(opname, pt)), mode))
   }
   if (ordered.includes('remove')) {
     canonical('remove')
     for (const { opname, pt } of actions) {
-      const title = cap(String(pt.q['$action'])) + ' ' + ent.name
-      out.push(requestOf(env, ent, opname, pt, unique(titles, title), mode))
+      out.push(requestOf(env, ent, opname, pt, unique(titles, actionTitle(opname, pt)), mode))
     }
   }
 

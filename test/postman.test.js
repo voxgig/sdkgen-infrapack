@@ -269,6 +269,41 @@ describe('postman: derivation', () => {
   })
 
 
+  test('an action on two operations names the operation in each request, and an action on one does not', () => {
+    const cat = catalogue(model({
+      widget: {
+        name: 'widget', id: { field: 'id', name: 'id' },
+        fields: { id: field('id'), name: field('name') },
+        op: {
+          list: { name: 'list', points: [
+            point('GET', '/widgets', ['widgets']),
+            point('GET', '/archived/widgets', ['archived', 'widgets'], { q: { $action: 'archived' } }),
+          ] },
+          load: { name: 'load', points: [
+            point('GET', '/widgets/{widget_id}', ['widgets', '{id}'], { g: { params: [param('id', 'widget_id')] } }),
+            point('GET', '/archived/widgets/{widget_id}', ['archived', 'widgets', '{id}'], {
+              g: { params: [param('id', 'widget_id')] }, q: { $action: 'archived', exist: ['id'] },
+            }),
+          ] },
+          update: { name: 'update', points: [point('POST', '/widgets/{widget_id}/polish', ['widgets', '{id}', 'polish'], {
+            g: { params: [param('id', 'widget_id')] }, q: { $action: 'polish', exist: ['id'] }, bf: [],
+          })] },
+        },
+      },
+    }))
+
+    const titles = requestsOf(cat, 'widget').map((r) => r.title)
+    deepStrictEqual(titles.slice().sort(),
+      ['Archived list widgets', 'Archived load widget', 'List widgets', 'Load widget', 'Polish widget'])
+    ok(!titles.some((t) => / \(\d+\)$/.test(t)), titles.join(', '))
+    deepStrictEqual(requestsOf(cat, 'widget').filter((r) => 'archived' === r.action).map((r) => [r.title, r.op]),
+      [['Archived list widgets', 'list'], ['Archived load widget', 'load']])
+    const files = Object.keys(collectionFiles(cat)).filter((p) => p.startsWith('collections/Demo API/Widget/'))
+    ok(files.includes('collections/Demo API/Widget/Archived list widgets.request.yaml'), files.join('\n'))
+    ok(files.includes('collections/Demo API/Widget/Archived load widget.request.yaml'), files.join('\n'))
+  })
+
+
   test('a GraphQL route and a body that is not JSON are reported, not guessed at', () => {
     const cat = catalogue(model({
       file: {
