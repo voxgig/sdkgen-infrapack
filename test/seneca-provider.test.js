@@ -33,7 +33,7 @@ const { Script } = require('node:vm')
 const { stageConsumer, generateInto } = require('@voxgig/sdkgen/testkit')
 const { entityOps } = require('@voxgig/sdkgen')
 
-const { defs, buildApi, apiModel } = require('./support')
+const { defs, buildApi, apiModel, MOVED_OPTIONS, MOVED_REQUIRED } = require('./support')
 
 
 const PKG = Path.resolve(__dirname, '..')
@@ -3098,6 +3098,180 @@ describe('seneca-provider target, from its package', () => {
         { apikey: { value: 'current' }, api: { value: 'legacy' } })).apikey, 'current')
     })
 
+  })
+
+
+  // A MODEL THAT MOVES THE CLIENT'S OPTIONS. The provider sets the credential
+  // at the path its record gives, and its suite and documents name the rest
+  // there: the SDK refuses each option at the path it left.
+  describe('options the model moves', () => {
+
+    const LOOPBACK = "main: kit: info: servers: [ { url: 'http://localhost:8901' } ]"
+    const BASIC = API.replace('auth: false', "auth: true, security: { type: 'http', " +
+      "in: 'header', name: 'Authorization', prefix: 'Basic' }")
+    const KEYMAP = { apikey: { value: 'KEY02' }, secret: { value: 'SEC02' } }
+    const AUTHORIZATION = 'Basic ' + Buffer.from('KEY02:SEC02').toString('base64')
+
+    const built = {}
+
+    before(async () => {
+      const models = { moved: MOVED_OPTIONS, required: MOVED_OPTIONS + MOVED_REQUIRED }
+      for (const [name, extra] of Object.entries(models)) {
+        consumer.log.lines.length = 0
+        const { files } = await generateInto(consumer, {
+          model: consumerModel(consumer.sdk, LOOPBACK + '\n' + extra, BASIC),
+        })
+        const unread = consumer.log.lines.filter((l) => 'option-unread' === l.point)
+        built[name] = { files, unread, sdk: compileSdk(files) }
+        built[name].js = compileProvider(String(files['seneca-provider/src/demo-provider.ts']))
+      }
+    })
+
+    after(() => {
+      for (const b of Object.values(built)) Fs.rmSync(b.sdk.dir, { recursive: true, force: true })
+    })
+
+
+    // The provider as Seneca runs it: registered, then prepared with the keymap
+    // `@seneca/provider` answers, so the client it drives is the SDK's own.
+    async function prepared(b, options, keymap) {
+      const req = (p) => p.endsWith('package.json') ? { version: '0.0.0' } : b.sdk.module
+      const mod = { exports: {} }
+      new Function('exports', 'require', 'module', b.js)(mod.exports, req, mod)
+
+      let entity = null
+      let prepare = null
+      const seneca = {
+        export: () => (_self, spec) => { entity = spec.entity },
+        message: () => { }, shared: {},
+        prepare: (fn) => { prepare = fn },
+      }
+      ;(mod.exports.default || mod.exports).call(seneca, options)
+      await prepare.call({ ...seneca, post: async () => ({ keymap }), log: { warn: () => { } } })
+
+      return (cmd, msg) => entity.planet.cmd[cmd].action.call(seneca, (d) => d, msg)
+    }
+
+
+    // The planets a live run reads and writes, behind HTTP Basic.
+    async function planetServer() {
+      const seen = []
+      const store = {}
+      const server = require('node:http').createServer((req, res) => {
+        let body = ''
+        req.on('data', (d) => { body += d })
+        req.on('end', () => {
+          seen.push({ method: req.method, url: req.url, authorization: req.headers.authorization })
+          const send = (status, data) => {
+            res.writeHead(status, { 'content-type': 'application/json' })
+            res.end(JSON.stringify(data))
+          }
+          const [, coll, id] = req.url.split('?')[0].split('/')
+          if (AUTHORIZATION !== req.headers.authorization) return send(401, {})
+          if ('planet' !== coll) return send(404, {})
+          if (null == id) {
+            if ('GET' === req.method) return send(200, Object.values(store))
+            const rec = { ...JSON.parse(body || '{}'), id: 'p' + seen.length }
+            store[rec.id] = rec
+            return send(200, rec)
+          }
+          if (null == store[id]) return send(404, {})
+          if ('PATCH' === req.method) store[id] = { ...store[id], ...JSON.parse(body || '{}'), id }
+          const rec = store[id]
+          if ('DELETE' === req.method) delete store[id]
+          return send(200, rec)
+        })
+      })
+      await new Promise((done) => server.listen(0, '127.0.0.1', done))
+      return { base: 'http://127.0.0.1:' + server.address().port, seen, close: () => server.close() }
+    }
+
+
+    test('the suite\'s live client reaches the server its options name, with the keymap\'s credential',
+      async () => {
+        const b = built.moved
+        const suite = String(b.files['seneca-provider/test/demo-provider.test.js'])
+        const source = /\nfunction liveOpts\(\) \{\n[\s\S]*?\n\}\n/.exec(suite)
+        ok(null != source, 'the suite has no liveOpts')
+
+        const server = await planetServer()
+        try {
+          const liveOpts = new Function('LIVE_BASE', source[0] + 'return liveOpts')(server.base)
+          const call = await prepared(b, liveOpts(), KEYMAP)
+
+          deepStrictEqual(await call('list', { q: {}, ent: {} }), [])
+          strictEqual(await call('load', { q: { id: 'nosuchplanet' }, ent: {} }), null)
+          const made = await call('save', saveMsg({ title: 'crud-title' }))
+          ok(null != made?.id, 'the create returned no id: ' + JSON.stringify(made))
+          strictEqual((await call('load', { q: { id: made.id }, ent: {} })).id, made.id)
+          strictEqual((await call('save', saveMsg({ id: made.id, title: 'crud-title-2' }))).title,
+            'crud-title-2')
+          await call('remove', { q: { id: made.id }, ent: {} })
+          strictEqual(await call('load', { q: { id: made.id }, ent: {} }), null)
+
+          ok(0 < server.seen.length, 'no request reached the server')
+          for (const s of server.seen) {
+            strictEqual(s.authorization, AUTHORIZATION, s.method + ' ' + s.url)
+          }
+        }
+        finally {
+          server.close()
+        }
+      })
+
+
+    test('a required option the caller sets reaches the SDK, and a test client needs none',
+      async () => {
+        const b = built.required
+        const seed = { exports: {} }
+        new Function('module', 'exports', String(b.files['seneca-provider/test/seed.js']))(
+          seed, seed.exports)
+
+        const offline = await prepared(b, { test: true, testopts: seed.exports.SEED }, KEYMAP)
+        strictEqual((await offline('list', { q: {}, ent: {} })).length, 2)
+
+        const server = await planetServer()
+        try {
+          const live = await prepared(b,
+            { sdk: { endpoint: { base: server.base }, security: { scheme: 'basic' } } }, KEYMAP)
+          deepStrictEqual(await live('list', { q: {}, ent: {} }), [])
+          deepStrictEqual(server.seen.map((s) => s.authorization), [AUTHORIZATION])
+
+          await rejects(() => prepared(b, { sdk: { endpoint: { base: server.base } } }, KEYMAP),
+            /the security\.scheme option is required/)
+        }
+        finally {
+          server.close()
+        }
+      })
+
+
+    test('the documents and scripts name each option at its path', () => {
+      const { files, unread } = built.moved
+      deepStrictEqual(unread.flatMap((l) => l.targets ?? []), [])
+
+      const text = (name) => String(files['seneca-provider/' + name])
+      const has = (name, want) => ok(text(name).includes(want), name + ' lacks ' + want)
+      has('README.md', 'Most usefully `endpoint.base`, to point at a server.')
+      has('README.md', "{ sdk: { endpoint: { base: 'http://localhost:8901' } } }")
+      has('doc/tutorial.md', "sdk: { endpoint: { base: 'http://localhost:8901' } },")
+      has('doc/how-to.md', "sdk: { endpoint: { base: 'https://demo.example.com' } },")
+      has('doc/how-to.md', "sdk: { request: { headers: { 'x-api-key': process.env.DEMO_APIKEY } } },")
+      for (const row of ['| `endpoint.base` |', '| `endpoint.prefix` / `endpoint.suffix` |',
+        '| `request.headers` |', '| `seam` |', '`sdk.request.headers`']) {
+        has('doc/reference.md', row)
+      }
+      has('test/live.js', '{ sdk: { endpoint: { base: BASE } } }')
+      has('test/quick.js', '{ sdk: { endpoint: { base: BASE } } }')
+
+      const left = /\bsdk: \{ (base|headers|prefix|suffix|system)\b|`sdk\.(base|headers)`|\| `(base|headers|system)` \||\| `prefix` \/ `suffix` \||usefully `base`|sdkopts\.(apikey|secret)\b/
+      for (const [path, content] of Object.entries(files)) {
+        if (path.startsWith('seneca-provider/')) {
+          ok(!left.test(String(content)), path + ' names an option where it was: ' +
+            (String(content).match(left) || [])[0])
+        }
+      }
+    })
   })
 
 

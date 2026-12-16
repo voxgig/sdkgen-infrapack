@@ -20,11 +20,14 @@ const Path = require('node:path')
 const { spawn, spawnSync } = require('node:child_process')
 
 const YAML = require('yaml')
+const { Aontu } = require('aontu')
 
 const { stageConsumer, generateInto } = require('@voxgig/sdkgen/testkit')
 const { applyFacts } = require('@voxgig/sdkgen')
 
-const { PKG, defs, buildApi, apiModel, compileConsumer } = require('./support')
+const {
+  PKG, defs, buildApi, apiModel, compileConsumer, MOVED_OPTIONS, MOVED_REQUIRED,
+} = require('./support')
 const { makeMock, resolveRefs } = require('./mock')
 
 
@@ -1027,4 +1030,136 @@ describe('postman: credentials', () => {
       Fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+})
+
+
+// --- options a model moves ----------------------------------------------------
+
+describe('postman: options a model moves', () => {
+
+  const API = `
+main: kit: info: {
+  title: 'Demo', version: '1.0.0', auth: true
+  security: { type: 'http', in: 'header', name: 'Authorization', prefix: 'Basic' }
+  servers: [ { url: 'http://localhost:8901' } ]
+}
+main: kit: config: headers: { 'content-type': 'application/json' }
+main: kit: entity: thing: {
+  alias: field: {}
+  name: "thing"
+  id: { field: "id", name: "id" }
+  field: { id: { name: "id", kind: "field", type: "\`$STRING\`", required: true } }
+  fields: { "id": { h: 'Id', n: "id", r: true, t: "\`$STRING\`" } }
+  op: list: { name: "list", points: [ {
+    g: {}, m: "GET", o: "/thing", s: [{ lit: "thing" }]
+    t: { req: "\`reqdata\`", res: "\`body\`" } } ] }
+}
+main: kit: flow: BasicThingFlow: {
+  entity: "thing", kind: "basic", name: "BasicThingFlow", step: [ { o: "list" } ]
+}
+main: kit: target: 'seneca-provider': active: false
+`
+
+  let consumer
+  let dir
+  let files
+  let unread
+
+  before(async () => {
+    consumer = stageConsumer({ recordLog: true })
+    await consumer.addPackage(PKG)
+    compileConsumer(consumer)
+
+    const src = ['@"@voxgig/apidef/model/apidef.aontu"', '@"@voxgig/sdkgen/model/sdkgen.aontu"',
+      '@"target/target-index.aontu"', '@"feature/feature-index.aontu"', "name: 'demo'",
+      API, MOVED_OPTIONS, MOVED_REQUIRED].join('\n')
+    const path = Path.join(consumer.sdk, 'model', 'moved-test.aontu')
+    Fs.writeFileSync(path, src)
+    const errs = []
+    const model = new Aontu().generate(src, { path, errs })
+    deepStrictEqual(errs.map((e) => e.msg), [])
+
+    consumer.log.lines.length = 0
+    files = {}
+    for (const [p, text] of Object.entries((await generateInto(consumer, { model })).files)) {
+      if (p.startsWith('postman/')) files[p.slice('postman/'.length)] = text
+    }
+    unread = consumer.log.lines.filter((l) => 'option-unread' === l.point)
+
+    dir = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'postman-moved-'))
+    for (const [p, text] of Object.entries(files)) {
+      Fs.mkdirSync(Path.dirname(Path.join(dir, p)), { recursive: true })
+      Fs.writeFileSync(Path.join(dir, p), text)
+    }
+  })
+
+  after(() => {
+    if (null != dir) Fs.rmSync(dir, { recursive: true, force: true })
+    if (null != consumer) consumer.cleanup()
+  })
+
+
+  test('the server and each credential are named at the paths the model gives them', () => {
+    deepStrictEqual(unread.flatMap((l) => l.targets ?? []), [])
+
+    const env = YAML.parse(files['environments/demo.environment.yaml'])
+    deepStrictEqual(env.values.map((v) => v.key), ['endpoint.base', 'login.value', 'login.pass'])
+    strictEqual(env.values[0].value, 'http://localhost:8901')
+
+    const definition = YAML.parse(files['collections/Demo/.resources/definition.yaml'])
+    strictEqual(definition.variables['endpoint.base'], 'http://localhost:8901')
+    const { id, name, ...auth } = definition.auth[0]
+    deepStrictEqual(auth, { type: 'basic',
+      credentials: { username: '{{login.value}}', password: '{{login.pass}}' } })
+
+    const requests = Object.entries(files).filter(([p]) => p.endsWith('.request.yaml'))
+    ok(0 < requests.length, 'no request generated')
+    for (const [p, text] of requests) {
+      ok(YAML.parse(text).url.startsWith('{{endpoint.base}}/'), p + ': ' + YAML.parse(text).url)
+    }
+
+    const readme = files['README.md']
+    ok(readme.includes('The credential a run needs is `login.value`, which each request sends as ' +
+      'the user name of HTTP Basic, with `login.pass` as its password where the API asks for one.'),
+    readme)
+    ok(readme.includes('--env-var login.value=... \\\n  --env-var login.pass=...'), readme)
+
+    for (const [p, text] of Object.entries(files)) {
+      ok(!/\{\{(base|apikey|secret)\}\}|`(base|apikey|secret)`|^\s*- key: (base|apikey|secret)$/m.test(text),
+        p + ' names an option where it was')
+    }
+  })
+
+
+  test('in Postman, the variables at those paths lint clean and reach the server with the credential',
+    { skip: noCli }, async () => {
+      const lint = await Promise.all([
+        postman(['environment', 'lint', 'environments'], dir),
+        postman(['collection', 'lint', 'collections/Demo'], dir),
+        postman(['collection', 'lint', 'collections/Demo flows'], dir),
+      ])
+      lint.forEach((res, i) => {
+        strictEqual(res.code, 0, res.out)
+        ok(0 === i || /No issues found/.test(res.out), res.out)
+      })
+
+      const seen = []
+      const server = require('node:http').createServer((req, res) => {
+        seen.push([req.method, req.url, req.headers.authorization ?? ''])
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify([{ id: 't1' }]))
+      })
+      await new Promise((done) => server.listen(0, '127.0.0.1', done))
+      try {
+        const res = await postman(['collection', 'run', 'collections/Demo flows',
+          '--environment', 'environments/demo.environment.yaml',
+          '--env-var', 'endpoint.base=http://127.0.0.1:' + server.address().port,
+          '--env-var', 'login.value=key-1', '--env-var', 'login.pass=sec-1'], dir)
+        strictEqual(res.code, 0, res.out.slice(-2000))
+        deepStrictEqual(seen, [['GET', '/thing', 'Basic ' + Buffer.from('key-1:sec-1').toString('base64')]])
+      }
+      finally {
+        server.close()
+      }
+    })
 })
