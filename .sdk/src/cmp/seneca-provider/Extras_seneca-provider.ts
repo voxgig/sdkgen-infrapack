@@ -79,7 +79,7 @@ export function saveRefusedOp(e: any): string {
 
 
 // A literal holding `value` at an option's path: `{ a: { b: value } }`.
-export function optionLiteral(path: string, value: string): string {
+function optionLiteral(path: string, value: string): string {
   return path.split('.').reduceRight((inner, key) => `{ ${jsKey(key)}: ${inner} }`, value)
 }
 
