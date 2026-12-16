@@ -11,6 +11,8 @@ main: kit: target: postman: {
   module: name: '$$name$$'
   base: 'BASE'
   srcfeature: false
+  # It reads and names each client option at the path its record gives.
+  provides: { option: true }
 
   phase: {
     entity:     { active: false }

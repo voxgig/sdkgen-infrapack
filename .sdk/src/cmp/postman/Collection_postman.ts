@@ -41,7 +41,7 @@ function authDoc(auth: any, scope: string): any[] | undefined {
     [{ id: uuid(scope + '/auth'), type, name: type + ' auth', credentials }]
   const token = '{{' + auth.token + '}}'
   if ('bearer' === auth.kind) return entry('bearer', { token })
-  if ('basic' === auth.kind) return entry('basic', { username: token, password: '{{secret}}' })
+  if ('basic' === auth.kind) return entry('basic', { username: token, password: '{{' + auth.secret + '}}' })
   return entry('apikey', {
     key: auth.name,
     value: 'header' === auth.in && '' !== String(auth.prefix || '') ? auth.prefix + ' ' + token : token,
@@ -128,7 +128,7 @@ function describe(req: any): string {
 
 
 function variables(cat: any, own: string[], extra: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = { base: cat.server.base, ...extra }
+  const out: Record<string, string> = { [cat.server.key]: cat.server.base, ...extra }
   for (const name of own) out[name] = ''
   return out
 }
@@ -425,11 +425,11 @@ function flowFiles(cat: any, root: string, files: Record<string, string>): void 
 function environmentFile(cat: any): { name: string, values: any[] } {
   const requests = [...cat.entities.flatMap((e: any) => e.requests),
     ...cat.flows.flatMap((f: any) => f.steps)]
-  const values: { key: string, value: string }[] = [{ key: 'base', value: cat.server.base }]
+  const values: { key: string, value: string }[] = [{ key: cat.server.key, value: cat.server.base }]
   for (const v of cat.server.variables) values.push({ key: v.name, value: String(v.value ?? '') })
   if (null != cat.auth) {
     for (const name of cat.auth.credentials) values.push({ key: name, value: '' })
-    if ('basic' === cat.auth.kind) values.push({ key: 'secret', value: '' })
+    if ('basic' === cat.auth.kind) values.push({ key: cat.auth.secret, value: '' })
   }
   for (const i of inputs(requests)) {
     if (undefined === i.example && !values.some((v) => v.key === i.name)) {
@@ -445,11 +445,11 @@ function credentialText(auth: any): string[] {
   if (null == auth) return []
   const where = 'cookie' === auth.in ? 'in the `' + auth.name + '` cookie' :
     'query' === auth.in ? 'as the `' + auth.name + '` query parameter' :
-      'basic' === auth.kind ? 'as the user name of HTTP Basic, with `secret` as its password where the API asks for one' :
+      'basic' === auth.kind ? 'as the user name of HTTP Basic, with `' + auth.secret + '` as its password where the API asks for one' :
         'bearer' === auth.kind ? 'as the bearer token' : 'in the `' + auth.name + '` header'
   const vars = auth.credentials.map((c: string) => '`' + c + '`').join(' and ')
   const needs = (1 < auth.credentials.length ? 'The credentials a run needs are ' : 'The credential a run needs is ') + vars
-  if ('apikey' === auth.token) {
+  if (null == auth.exchange && null == auth.unsent) {
     return [needs + ', which each request sends ' + where + '.']
   }
   if (null != auth.exchange) {

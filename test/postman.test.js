@@ -22,6 +22,7 @@ const { spawn, spawnSync } = require('node:child_process')
 const YAML = require('yaml')
 
 const { stageConsumer, generateInto } = require('@voxgig/sdkgen/testkit')
+const { applyFacts } = require('@voxgig/sdkgen')
 
 const { PKG, defs, buildApi, apiModel, compileConsumer } = require('./support')
 const { makeMock, resolveRefs } = require('./mock')
@@ -76,9 +77,10 @@ describe('postman: YAML', () => {
 })
 
 
-// A model as apidef and sdkgen leave it, cut down to what one test needs.
+// A model as apidef and sdkgen leave it, cut down to what one test needs,
+// with the facts generation computes before any component runs.
 function model(entity, opts = {}) {
-  return {
+  return applyFacts({
     name: 'demo',
     const: { name: 'demo', Name: 'Demo' },
     main: {
@@ -90,7 +92,7 @@ function model(entity, opts = {}) {
         ...(opts.feature ? { feature: opts.feature } : {}),
       },
     },
-  }
+  })
 }
 
 const S = '`$STRING`'
@@ -413,9 +415,9 @@ describe('postman: derivation', () => {
 
   test('each credential the SDK can send is placed where the SDK places it', () => {
     const cases = [
-      [{ security: { in: 'header', name: 'X-Api-Key', prefix: '' } },
+      [{ security: { in: 'header', name: 'X-Api-Key', prefix: '', type: 'apiKey' } },
         { type: 'apikey', credentials: { key: 'X-Api-Key', value: '{{apikey}}', in: 'header' } }],
-      [{ security: { in: 'query', name: 'api_key' } },
+      [{ security: { in: 'query', name: 'api_key', type: 'apiKey' } },
         { type: 'apikey', credentials: { key: 'api_key', value: '{{apikey}}', in: 'query' } }],
       [{ security: { in: 'header', name: 'Authorization', prefix: 'Basic', type: 'http' } },
         { type: 'basic', credentials: { username: '{{apikey}}', password: '{{secret}}' } }],
@@ -439,7 +441,7 @@ describe('postman: derivation', () => {
         name: 'thing', id: { field: 'id', name: 'id' }, fields: { id: field('id') },
         op: { list: { name: 'list', points: [point('GET', '/thing', ['thing'])] } },
       },
-    }, { info: { auth: undefined, security: { in: 'cookie', name: 'session' } } }))
+    }, { info: { auth: undefined, security: { in: 'cookie', name: 'session', type: 'apiKey' } } }))
     deepStrictEqual(requestsOf(cookie, 'thing')[0].headers, [{ key: 'Cookie', value: 'session={{apikey}}' }])
   })
 
