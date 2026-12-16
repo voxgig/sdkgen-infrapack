@@ -3112,14 +3112,23 @@ describe('seneca-provider target, from its package', () => {
     const KEYMAP = { apikey: { value: 'KEY02' }, secret: { value: 'SEC02' } }
     const AUTHORIZATION = 'Basic ' + Buffer.from('KEY02:SEC02').toString('base64')
 
+    // Each option the provider sets or its documents name, retired.
+    const RETIRED = 'main: kit: option: {\n' + ['apikey', 'password', 'base', 'headers',
+      'path.prefix', 'path.suffix', 'system.fetch'].map((id) =>
+      `  '${id}': { active: false, reason: 'not in this SDK' }\n`).join('') + '}\n'
+
     const built = {}
 
     before(async () => {
-      const models = { moved: MOVED_OPTIONS, required: MOVED_OPTIONS + MOVED_REQUIRED }
+      const models = {
+        moved: [LOOPBACK, MOVED_OPTIONS],
+        required: [LOOPBACK, MOVED_OPTIONS, MOVED_REQUIRED],
+        retired: [RETIRED],
+      }
       for (const [name, extra] of Object.entries(models)) {
         consumer.log.lines.length = 0
         const { files } = await generateInto(consumer, {
-          model: consumerModel(consumer.sdk, LOOPBACK + '\n' + extra, BASIC),
+          model: consumerModel(consumer.sdk, extra.join('\n'), BASIC),
         })
         const unread = consumer.log.lines.filter((l) => 'option-unread' === l.point)
         built[name] = { files, unread, sdk: compileSdk(files) }
@@ -3150,6 +3159,15 @@ describe('seneca-provider target, from its package', () => {
       await prepare.call({ ...seneca, post: async () => ({ keymap }), log: { warn: () => { } } })
 
       return (cmd, msg) => entity.planet.cmd[cmd].action.call(seneca, (d) => d, msg)
+    }
+
+
+    // The records the generated suite seeds its offline client with.
+    function seedOf(b) {
+      const seed = { exports: {} }
+      new Function('module', 'exports', String(b.files['seneca-provider/test/seed.js']))(
+        seed, seed.exports)
+      return seed.exports.SEED
     }
 
 
@@ -3223,11 +3241,7 @@ describe('seneca-provider target, from its package', () => {
     test('a required option the caller sets reaches the SDK, and a test client needs none',
       async () => {
         const b = built.required
-        const seed = { exports: {} }
-        new Function('module', 'exports', String(b.files['seneca-provider/test/seed.js']))(
-          seed, seed.exports)
-
-        const offline = await prepared(b, { test: true, testopts: seed.exports.SEED }, KEYMAP)
+        const offline = await prepared(b, { test: true, testopts: seedOf(b) }, KEYMAP)
         strictEqual((await offline('list', { q: {}, ent: {} })).length, 2)
 
         const server = await planetServer()
@@ -3264,6 +3278,27 @@ describe('seneca-provider target, from its package', () => {
       has('test/live.js', '{ sdk: { endpoint: { base: BASE } } }')
       has('test/quick.js', '{ sdk: { endpoint: { base: BASE } } }')
 
+      noneLeft(files)
+    })
+
+
+    test('a model that retires them gets a client from the provider, and no document names one',
+      async () => {
+        const b = built.retired
+        await prepared(b, { sdk: {} }, KEYMAP)
+        const offline = await prepared(b, { test: true, testopts: seedOf(b) }, KEYMAP)
+        strictEqual((await offline('list', { q: {}, ent: {} })).length, 2)
+
+        const reference = String(b.files['seneca-provider/doc/reference.md'])
+        ok(reference.includes("  .use('@seneca/demo-provider')\n```\n\nThe Demo definition declares " +
+          'no server, and the SDK takes no base\nURL option.'), reference)
+        ok(reference.includes('Any option the `DemoSDK` constructor accepts.\n'), reference)
+        noneLeft(b.files)
+      })
+
+
+    // No file the provider is generated as names an SDK option where it was.
+    function noneLeft(files) {
       const left = /\bsdk: \{ (base|headers|prefix|suffix|system)\b|`sdk\.(base|headers)`|\| `(base|headers|system)` \||\| `prefix` \/ `suffix` \||usefully `base`|sdkopts\.(apikey|secret)\b/
       for (const [path, content] of Object.entries(files)) {
         if (path.startsWith('seneca-provider/')) {
@@ -3271,7 +3306,7 @@ describe('seneca-provider target, from its package', () => {
             (String(content).match(left) || [])[0])
         }
       }
-    })
+    }
   })
 
 

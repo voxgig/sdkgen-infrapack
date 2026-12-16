@@ -3685,6 +3685,14 @@ ${provider.api} definition declares.${null == provider.option.base ? '' :
         ` Pass \`sdk: ${optionShorthand(provider.option.base)}\` to reach another.`}
 `)
     }
+    else if (null == provider.option.base) {
+      Content(`  .use('${provider.pkgName}')
+\`\`\`
+
+The ${provider.api} definition declares no server, and the SDK takes no base
+URL option.
+`)
+    }
     else {
       Content(`  .use('${provider.pkgName}', { sdk: ${sdkBase(provider, 'BASE')} })
 \`\`\`
