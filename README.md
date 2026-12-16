@@ -60,6 +60,10 @@ records, and say so with `provides: { option: true }`:
 Where no record moves an option, each sits where it always has (`base`,
 `apikey`, `secret`), and the output is the same as before.
 
+Reading the records needs `@voxgig/sdkgen` 4.67.0 or later, the first release
+that gives a target each option's path, so the package's peer range starts
+there. With an older generator, the targets' components do not compile.
+
 ## Custom actions reach Seneca as `action$`
 
 An API definition folds a non-CRUD verb into an ordinary operation as an
