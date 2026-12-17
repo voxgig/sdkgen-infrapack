@@ -6,7 +6,7 @@ import {
   opRequestShape, opParams, ownPoint, entityPath,
   collectDeps, repoInfo, packageName, packageVersion, apiName, envName,
   authorInfo, contributorList, isAuthActive, isHttpBasicAuth, jsKey, jsProp,
-  resolveAuthIn, resolveAuthName, resolveAuthPrefix,
+  resolveAuthIn, resolveAuthName, resolveAuthPrefix, optionPath,
   SdkGenError,
   PUBLISHER, PUBLISHER_URL,
   pointSegments,
@@ -18,7 +18,7 @@ import {
 
 import {
   Tests, Scripts, Workflow, Readme, Docs, SdkPin, SDK_SRC_DIR,
-  saveRefuses, saveRefusedOp,
+  saveRefuses, saveRefusedOp, placeOption,
 } from './Extras_seneca-provider'
 import { Gitignore } from './Gitignore_seneca-provider'
 import { Makefile } from './Makefile_seneca-provider'
@@ -606,6 +606,17 @@ const Main = cmp(function Main(props: any) {
     authName: 'header' === resolveAuthIn(model) ?
       resolveAuthName(model).toLowerCase() : resolveAuthName(model),
     authPrefix: resolveAuthPrefix(model),
+    // Where the client takes each option the plugin sets or its documents
+    // name; null for one the model retires.
+    option: {
+      apikey: optionPath(model, 'apikey'),
+      password: optionPath(model, 'password'),
+      base: optionPath(model, 'base'),
+      headers: optionPath(model, 'headers'),
+      prefix: optionPath(model, 'path.prefix'),
+      suffix: optionPath(model, 'path.suffix'),
+      fetch: optionPath(model, 'system.fetch'),
+    },
   }
 
   if (standalone) {
@@ -793,8 +804,8 @@ const SdkPkg = require('${provider.sdkPkg}/package.json')
 
 
 type ${provider.pluginName}Options = {
-  // Options passed straight to the ${provider.sdkClass} constructor,
-  // most usefully \`base\` to point at a server.
+  // Options passed straight to the ${provider.sdkClass} constructor${null == provider.option.base ? '.' : `,
+  // most usefully \`${provider.option.base}\` to point at a server.`}
   sdk?: Record<string, any>
 
   // Run the SDK in offline test mode (in-memory mock transport).
@@ -1461,7 +1472,7 @@ ${actionBranch('remove',
 
   seneca.prepare(async function(this: any) {
     const sdkopts: any = Object.assign({}, options.sdk)
-${provider.authActive ? `
+${provider.authActive && null != provider.option.apikey ? `
     // The provider convention carries credentials, so honour an \`apikey\`
     // when one is configured.
     const res = await this.post('sys:provider,get:keymap,provider:${provider.lower}')
@@ -1479,16 +1490,16 @@ ${provider.authActive ? `
     const apikey = [res?.keymap?.apikey?.value, res?.keymap?.api?.value]
       .find((value: any) => null != value && '' !== value)
 
-    // Hand the credential to the SDK as \`apikey\`, NOT as an authorization
+    // Hand the credential to the SDK as \`${provider.option.apikey}\`, NOT as an authorization
     // HEADER. The SDK's own auth stage owns that header: it reads
-    // \`options.apikey\`, and on every path where it finds none it DELETES
+    // \`options.${provider.option.apikey}\`, and on every path where it finds none it DELETES
     // \`authorization\` before the request goes out. A provider that set the
     // header itself was therefore never authenticated — the SDK stripped the
     // very thing it had just written, on every call, silently. The SDK also
     // owns the scheme prefix, which is resolved from the API definition
     // rather than assumed to be \`Bearer\`.
     if (null != apikey && '' !== apikey) {
-      sdkopts.apikey = apikey
+      ${placeOption('sdkopts', provider.option.apikey, 'apikey')}
     }
 
     // AN UNRESOLVED CREDENTIAL IS SAID OUT LOUD. This API declares
@@ -1507,17 +1518,20 @@ ${provider.authActive ? `
           'unauthenticated and will fail on anything non-public',
       })
     }
-${provider.authBasic ? `
+${provider.authBasic && null != provider.option.password ? `
     // Genuine HTTP Basic Auth needs a SECOND credential (the SDK sends
-    // \`Authorization: Basic base64(apikey:secret)\`) — without it the SDK's
+    // \`Authorization: Basic base64(${provider.option.apikey}:${provider.option.password})\`) — without it the SDK's
     // auth stage treats the pair as incomplete and deletes the header, same
-    // as a missing apikey.
+    // as a missing ${provider.option.apikey}.
     const secret = res?.keymap?.secret?.value
 
     if (null != secret && '' !== secret) {
-      sdkopts.secret = secret
+      ${placeOption('sdkopts', provider.option.password, 'secret')}
     }
-` : ''}` : `
+` : ''}` : provider.authActive ? `
+    // This API authenticates, but its SDK takes no credential option, so none
+    // is read from the keymap.
+` : `
     // This API declares no authentication, so no credential is plumbed. The
     // SDK's auth stage emits nothing for an auth-inactive model and deletes
     // any \`authorization\` header regardless of options, so a keymap lookup

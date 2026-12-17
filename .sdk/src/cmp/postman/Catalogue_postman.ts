@@ -1,7 +1,7 @@
 import {
   entityCollection, entityIdField, ownPoint, pointSegments, canonScalarKey,
   isAuthActive, isHttpBasicAuth, resolveAuthIn, resolveAuthName, resolveAuthPrefix,
-  serverVariables, primaryOpCall,
+  serverVariables, primaryOpCall, optionPath,
 } from '@voxgig/sdkgen'
 
 import {
@@ -28,6 +28,9 @@ type Bound = {
 }
 
 type Pair = { key: string, value: string, disabled?: boolean, description?: string }
+
+// The variables that stand for client options.
+type Keys = { base: string, apikey: string, secret: string }
 
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -232,6 +235,16 @@ function textOf(model: any): any {
 }
 
 
+// Named at each option's path, or as before where the model retires it.
+function optionKeys(model: any): Keys {
+  return {
+    base: optionPath(model, 'base') ?? 'base',
+    apikey: optionPath(model, 'apikey') ?? 'apikey',
+    secret: optionPath(model, 'password') ?? 'secret',
+  }
+}
+
+
 const FORM = 'application/x-www-form-urlencoded'
 const CLIENT_GRANT = 'client_credentials'
 const REFRESH_GRANT = 'refresh_token'
@@ -304,7 +317,7 @@ function tokenRequest(x: any, resolved: any): { media?: string, fields?: [string
 }
 
 
-function authOf(model: any, resolved?: any): any {
+function authOf(model: any, keys: Keys, resolved?: any): any {
   if (!isAuthActive(model)) return null
   const where = resolveAuthIn(model)
   const name = resolveAuthName(model)
@@ -320,32 +333,34 @@ function authOf(model: any, resolved?: any): any {
     ...x,
     media: sent.media,
     fields: sent.fields,
-    target: '' !== x.url ? x.url : '{{base}}/' + x.path,
+    target: '' !== x.url ? x.url : '{{' + keys.base + '}}/' + x.path,
   }
-  const credentials = null == x ? ['apikey'] : null == exchange ? ['access_token'] :
+  const credentials = null == x ? [keys.apikey] : null == exchange ? ['access_token'] :
     CLIENT_GRANT === x.grant ? ['client_id', 'client_secret'] : ['refresh_token']
 
   return {
     kind, in: where, name, prefix, exchange, credentials,
-    token: null == x ? 'apikey' : 'access_token',
+    token: null == x ? keys.apikey : 'access_token',
+    secret: keys.secret,
     unsent: null != x && null == exchange ? {
-      method: x.method, target: '' !== x.url ? x.url : '{{base}}/' + x.path, why: sent?.why,
+      method: x.method, target: '' !== x.url ? x.url : '{{' + keys.base + '}}/' + x.path, why: sent?.why,
     } : undefined,
   }
 }
 
 
-function serverOf(model: any, notes: Note[]): any {
+function serverOf(model: any, notes: Note[], key: string): any {
   const url = String(model?.main?.[KIT]?.info?.servers?.[0]?.url || '').replace(/\/+$/, '')
   const variables = serverVariables(model)
   if ('' === url) {
-    notes.push({ note: 'the definition declares no server: set `base` before sending anything' })
+    notes.push({ note: 'the definition declares no server: set `' + key + '` before sending anything' })
   }
   else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
-    notes.push({ note: 'the definition\'s server URL `' + url + '` is relative: set `base` to an absolute URL' })
+    notes.push({ note: 'the definition\'s server URL `' + url + '` is relative: set `' + key + '` to an absolute URL' })
   }
   return {
     url,
+    key,
     base: url.replace(/\{([A-Za-z0-9_]+)\}/g, '{{$1}}'),
     variables: variables.map((v: any) => ({
       name: v.name, value: v.dflt, required: v.required, description: v.description,
@@ -541,7 +556,7 @@ function requestOf(env: any, ent: any, opname: string, pt: any, title: string, m
   }
 
   const enabled = query.filter((q) => !q.disabled)
-  const url = '{{base}}' + path +
+  const url = '{{' + env.server.key + '}}' + path +
     (0 < enabled.length ? '?' + enabled.map((q) => q.key + '=' + q.value).join('&') : '')
 
   return {
@@ -709,7 +724,7 @@ function flowOf(env: any, flow: any, ent: any): any {
     }
 
     const minted = 'create' === step.o && req.fresh ? parts.map(held) : []
-    const server = req.uses.includes('base') ? env.server.variables
+    const server = req.uses.includes(env.server.key) ? env.server.variables
       .filter((v: any) => v.required).map((v: any) => String(v.name)) : []
     out.push({
       ...req,
@@ -744,10 +759,11 @@ function catalogue(model: any, resolved?: any): any {
   const text = textOf(model)
   const coll = entityCollection(model)
   const names = Object.keys(coll).filter((n) => null != coll[n] && false !== coll[n].active).sort()
+  const keys = optionKeys(model)
 
   const env: any = {
     names, notes, resolved,
-    auth: authOf(model, resolved),
+    auth: authOf(model, keys, resolved),
     identity: {} as Record<string, Part[]>,
     ancestors: {} as Record<string, string[]>,
   }
@@ -764,7 +780,7 @@ function catalogue(model: any, resolved?: any): any {
   }
   names.forEach((name) => visit(name, []))
 
-  const server = serverOf(model, notes)
+  const server = serverOf(model, notes, keys.base)
   env.server = server
 
   const entities = ordered.map((name) => {

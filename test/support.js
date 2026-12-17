@@ -114,4 +114,48 @@ function apiModel(consumer, api, extra = '', name = api) {
 }
 
 
-module.exports = { PKG, DEF_DIR, defs, buildApi, apiModel, check, compileConsumer }
+// The option records sdkgen's moved-options lanes generate from, as they are there.
+const MOVED_OPTIONS = `
+main: kit: option: {
+  apikey: { path: 'login.value', was: ['apikey'] }
+  password: { path: 'login.pass', was: ['secret'] }
+  headers: { path: 'request.headers', was: ['headers'] }
+  params: { path: 'request.params', was: ['params'] }
+  base: { path: 'endpoint.base', was: ['base'] }
+  'server.name': { path: 'endpoint.server', was: ['server'] }
+  'path.prefix': { path: 'endpoint.prefix', was: ['prefix'] }
+  'path.suffix': { path: 'endpoint.suffix', was: ['suffix'] }
+  'allow.method': { path: 'permit.method', was: ['allow.method'] }
+  'allow.op': { path: 'permit.op', was: ['allow.op'] }
+  'system.fetch': { path: 'seam.fetch', was: ['system.fetch'] }
+  'system.nonce': { path: 'seam.nonce', was: ['system.nonce'] }
+  'system.now': { path: 'seam.now', was: ['system.now'] }
+  'tls.ca': { path: 'trust.ca', was: ['tls.ca'] }
+  'tls.fingerprint': { path: 'trust.fingerprint', was: ['tls.fingerprint'] }
+  'limit.buffer': { path: 'limit.buffer', was: ['maxBuffer'] }
+  auth: { path: 'security', was: ['auth'] }
+  'auth.basic': { path: 'security.basic', was: ['auth.basic'] }
+  'auth.in': { path: 'security.in', was: ['auth.in'] }
+  'auth.name': { path: 'security.name', was: ['auth.name'] }
+  'auth.prefix': { path: 'security.prefix', was: ['auth.prefix'] }
+  'auth.scheme': { path: 'security.scheme', was: ['auth.scheme'] }
+  'clean.active': { path: 'redact.active', was: ['clean.active'] }
+  'clean.hint': { path: 'redact.hint', was: ['clean.hint'] }
+  'clean.keys': { path: 'redact.keys', was: ['clean.keys'] }
+  'clean.mask': { path: 'redact.mask', was: ['clean.mask'] }
+  'clean.min': { path: 'redact.min', was: ['clean.min'] }
+  'clean.values': { path: 'redact.values', was: ['clean.values'] }
+  extend: { active: false, reason: 'not in this SDK' }
+  'feature.retry.count': { path: 'feature.retry.attempts', was: ['feature.retry.retries'] }
+  'feature.retry.delay.min': { path: 'retry.delay.min', was: ['feature.retry.minDelay'] }
+}
+`
+
+// What sdkgen's moved corpus lane also requires: only a test client may leave
+// this option unset.
+const MOVED_REQUIRED = `main: kit: option: 'auth.scheme': required: true\n`
+
+
+module.exports = {
+  PKG, DEF_DIR, defs, buildApi, apiModel, check, compileConsumer, MOVED_OPTIONS, MOVED_REQUIRED,
+}

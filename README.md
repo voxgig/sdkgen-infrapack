@@ -39,6 +39,31 @@ There is no manifest field for that requirement. Nothing in
 `sdkgen-package.json` says "this target needs that one", so this paragraph and
 the error at generation are where the requirement lives.
 
+## Client options go where the project's model puts them
+
+A project's model can move an SDK client option to another path, or retire it,
+with an option record under `main: kit: option`. Both targets read those
+records, and say so with `provides: { option: true }`:
+
+- `seneca-provider` hands the keymap's credential to the SDK at the `apikey`
+  option's path, and the HTTP Basic password at the `password` option's. Its
+  documents and generated tests name the base URL, headers, path fragments and
+  fetch override at theirs, and leave out an option the model retires. The
+  keymap's own keys, `apikey`, `api` and `secret`, belong to the provider
+  convention and do not move.
+- `postman` names the variable holding the server's URL after the `base`
+  option's path, and the credentials' after the `apikey` and `password`
+  options', so a model that moves `apikey` to `login.value` gets an
+  environment asking for `login.value`. A retired option's variable keeps the
+  name it had, as a request still needs the value.
+
+Where no record moves an option, each sits where it always has (`base`,
+`apikey`, `secret`), and the output is the same as before.
+
+Reading the records needs `@voxgig/sdkgen` 4.67.0 or later, the first release
+that gives a target each option's path, so the package's peer range starts
+there. With an older generator, the targets' components do not compile.
+
 ## Custom actions reach Seneca as `action$`
 
 An API definition folds a non-CRUD verb into an ordinary operation as an
@@ -212,9 +237,10 @@ the command that runs every flow, and gives one that runs only the flows that
 clean up after themselves, by naming their folders with `-i`.
 
 **Credentials stay out of the files.** The environment carries an empty slot
-for the one credential a run needs, and `secret` for HTTP Basic;
-`postman/README.md` names it. With the API key, that is `apikey`, sent where
-the API's scheme puts it. Where the project's model switches the SDK's token
+for the one credential a run needs, and one for the password of HTTP Basic;
+`postman/README.md` names them. With the API key, that is `apikey`, sent where
+the API's scheme puts it, and the password is `secret`, unless the project's
+model moves those options. Where the project's model switches the SDK's token
 exchange on (`main: kit: feature: secrets: config: options: exchange: active:
 true`), the collections make the exchange once a run, as the SDK does, and take
 `access_token` as given when it is set: the client-credentials grant asks for
