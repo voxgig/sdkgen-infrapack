@@ -1,7 +1,7 @@
 import {
   entityCollection, entityIdField, ownPoint, pointSegments, canonScalarKey,
-  isAuthActive, isHttpBasicAuth, resolveAuthIn, resolveAuthName, resolveAuthPrefix,
-  serverVariables, primaryOpCall, optionPath,
+  isAuthActive, resolveAuthIn, resolveAuthName, resolveAuthPrefix,
+  serverVariables, primaryOpCall, optionPath, fact,
 } from '@voxgig/sdkgen'
 
 import {
@@ -31,8 +31,9 @@ type Bound = {
 
 type Pair = { key: string, value: string, disabled?: boolean, description?: string }
 
-// The variables that stand for client options.
-type Keys = { base: string, apikey: string, secret: string }
+// The variables that stand for client options: the base URL, and the
+// options the primary scheme binds, slot by slot.
+type Keys = { base: string, credential: string, secret: string }
 
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -237,13 +238,22 @@ function textOf(model: any): any {
 }
 
 
-// Named at each option's path, or as before where the model retires it.
+// Named at each option's path, or by its id where the model retires it.
 function optionKeys(model: any): Keys {
+  const [credential, secret] = Object.values(fact(model.main[KIT], 'auth').slot ?? {})
+    .map((id: any) => optionPath(model, String(id)) ?? String(id))
   return {
     base: optionPath(model, 'base') ?? 'base',
-    apikey: optionPath(model, 'apikey') ?? 'apikey',
-    secret: optionPath(model, 'password') ?? 'secret',
+    credential: credential ?? 'apikey',
+    secret: secret ?? 'secret',
   }
+}
+
+
+// The default of an option the model keeps, where it is a string.
+function optionDefault(model: any, id: string): string {
+  const rec = fact(model.main[KIT], 'option')[id]
+  return true === rec?.active && 'string' === typeof rec.default ? rec.default : ''
 }
 
 
@@ -268,7 +278,7 @@ function exchangeSettings(model: any): any {
     url: 'string' === typeof x.url ? x.url : '',
     request: String(x.request || 'refresh_token'),
     response: String(x.response || 'access_token'),
-    scope: 'string' === typeof x.scope ? x.scope : '',
+    scope: 'string' === typeof x.scope && '' !== x.scope ? x.scope : optionDefault(model, 'client.scope'),
   }
 }
 
@@ -319,12 +329,21 @@ function tokenRequest(x: any, resolved: any): { media?: string, fields?: [string
 }
 
 
-function authOf(model: any, keys: Keys, resolved?: any): any {
+function authOf(model: any, keys: Keys, notes: Note[], resolved?: any): any {
   if (!isAuthActive(model)) return null
+  const scheme = fact(model.main[KIT], 'auth').kind
+  if ('hmac' === scheme) {
+    const name = fact(model.main[KIT], 'schemes').find((s: any) => s.primary)?.scheme
+    notes.push({
+      note: (null == name || '' === name ? 'the primary scheme' : 'the `' + name + '` scheme') +
+        ' signs each request with HMAC, which these collections leave for you to add',
+    })
+    return null
+  }
   const where = resolveAuthIn(model)
   const name = resolveAuthName(model)
   const prefix = resolveAuthPrefix(model)
-  const kind = 'header' === where && isHttpBasicAuth(model) ? 'basic' :
+  const kind = 'basic' === scheme ? 'basic' :
     'header' === where && 'authorization' === name.toLowerCase() &&
       'bearer' === String(prefix).toLowerCase() ? 'bearer' :
       'cookie' === where ? 'cookie' : 'apikey'
@@ -337,12 +356,12 @@ function authOf(model: any, keys: Keys, resolved?: any): any {
     fields: sent.fields,
     target: '' !== x.url ? x.url : '{{' + keys.base + '}}/' + x.path,
   }
-  const credentials = null == x ? [keys.apikey] : null == exchange ? ['access_token'] :
+  const credentials = null == x ? [keys.credential] : null == exchange ? ['access_token'] :
     CLIENT_GRANT === x.grant ? ['client_id', 'client_secret'] : ['refresh_token']
 
   return {
     kind, in: where, name, prefix, exchange, credentials,
-    token: null == x ? keys.apikey : 'access_token',
+    token: null == x ? keys.credential : 'access_token',
     secret: keys.secret,
     unsent: null != x && null == exchange ? {
       method: x.method, target: '' !== x.url ? x.url : '{{' + keys.base + '}}/' + x.path, why: sent?.why,
@@ -765,7 +784,7 @@ function catalogue(model: any, resolved?: any): any {
 
   const env: any = {
     names, notes, resolved,
-    auth: authOf(model, keys, resolved),
+    auth: authOf(model, keys, notes, resolved),
     identity: {} as Record<string, Part[]>,
     ancestors: {} as Record<string, string[]>,
   }
