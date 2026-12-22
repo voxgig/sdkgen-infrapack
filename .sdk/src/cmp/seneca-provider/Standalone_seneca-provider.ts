@@ -1,13 +1,15 @@
 import Path from 'node:path'
 
 import {
-  packageName, packageVersion,
+  packageVersion,
   SdkGenError,
 } from '@voxgig/sdkgen'
 
 import {
   KIT,
 } from '@voxgig/apidef'
+
+import { sdkPackage } from './Language_seneca-provider'
 
 
 // `output: root: true` means this repository's own `.sdk/` is the builder:
@@ -32,7 +34,7 @@ function sdkIdentity(model: any, target: any):
         'root: true`). Generated from the SDK project, the SDK is its `ts` ' +
         'target: set `main.' + KIT + '.target.ts.publish.version` instead.')
     }
-    return { sdkPkg: packageName(model, 'npm'), sdkVersion: packageVersion(model, 'ts') }
+    return { sdkPkg: sdkPackage(model), sdkVersion: packageVersion(model, 'ts') }
   }
 
   if ('' === version && !hasTs) {
@@ -44,7 +46,7 @@ function sdkIdentity(model: any, target: any):
   }
 
   return {
-    sdkPkg: '' !== pkg ? pkg : packageName(model, 'npm'),
+    sdkPkg: '' !== pkg ? pkg : sdkPackage(model),
     sdkVersion: '' !== version ? version : packageVersion(model, 'ts'),
   }
 }
@@ -175,7 +177,7 @@ function checkSdkSource(ctx$: any, provider: any, model: any): void {
       ' (make regen SDK_TAG=v' + provider.sdkVersion + ')')
   }
 
-  const sdkPkg = String(manifest.name || packageName(sdk, 'npm'))
+  const sdkPkg = String(manifest.name || sdkPackage(sdk))
   if (sdkPkg !== provider.sdkPkg) {
     problems.push('package: this provider depends on ' + provider.sdkPkg +
       ', the fetched SDK is ' + sdkPkg)

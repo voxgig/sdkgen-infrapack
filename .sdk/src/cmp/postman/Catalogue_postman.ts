@@ -8,6 +8,8 @@ import {
   KIT,
 } from '@voxgig/apidef'
 
+import { TS_LANG } from './Language_postman'
+
 
 const CANON = ['list', 'load', 'create', 'update', 'patch', 'remove']
 const BODY_METHODS = ['POST', 'PUT', 'PATCH']
@@ -372,7 +374,7 @@ function serverOf(model: any, notes: Note[], key: string): any {
 function sdkCall(ent: any, opname: string, action: string | undefined, args: Bound[]): string {
   const Name = String(ent.Name || cap(ent.name))
   if (null == action && CANON.includes(opname)) {
-    return primaryOpCall('ts', Name, ent.name, opname, entityIdField(ent), ent).expr
+    return primaryOpCall(TS_LANG, Name, ent.name, opname, entityIdField(ent), ent).expr
   }
   const pairs = args.map((a) => JSON.stringify(a.name) + ': ' + JSON.stringify('own' === a.role ? 'ID' : a.name))
     .concat(null == action ? [] : ['$action: ' + JSON.stringify(action)])

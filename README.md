@@ -61,8 +61,11 @@ Where no record moves an option, each sits where it always has (`base`,
 `apikey`, `secret`), and the output is the same as before.
 
 Reading the records needs `@voxgig/sdkgen` 4.67.0 or later, the first release
-that gives a target each option's path, so the package's peer range starts
-there. With an older generator, the targets' components do not compile.
+that gives a target each option's path. With an older generator, the targets'
+components do not compile. The package's peer range starts later, at 4.76.0,
+the first release whose helpers take a language rather than its name: each
+target carries the language it writes in its own module, and `postman` hands
+the ts SDK's phrasing to sdkgen from there.
 
 ## Custom actions reach Seneca as `action$`
 

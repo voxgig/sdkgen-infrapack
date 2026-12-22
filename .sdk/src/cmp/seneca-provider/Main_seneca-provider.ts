@@ -4,8 +4,8 @@ import {
   entityCollection, entityOps, entityIdField, entityDataIdField, entityClassName,
   entityActions,
   opRequestShape, opParams, ownPoint, entityPath,
-  collectDeps, repoInfo, packageName, packageVersion, apiName, envName,
-  authorInfo, contributorList, isAuthActive, isHttpBasicAuth, jsKey, jsProp,
+  collectDeps, repoInfo, packageVersion, apiName, envName,
+  authorInfo, contributorList, isAuthActive, isHttpBasicAuth,
   resolveAuthIn, resolveAuthName, resolveAuthPrefix, optionPath,
   SdkGenError,
   PUBLISHER, PUBLISHER_URL,
@@ -21,6 +21,7 @@ import {
   saveRefuses, saveRefusedOp, placeOption,
 } from './Extras_seneca-provider'
 import { Gitignore } from './Gitignore_seneca-provider'
+import { jsKey, jsProp } from './Language_seneca-provider'
 import { Makefile } from './Makefile_seneca-provider'
 import {
   standaloneBuilder, sdkIdentity, checkSdkSource,
