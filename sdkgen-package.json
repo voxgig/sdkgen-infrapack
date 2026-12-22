@@ -5,7 +5,7 @@
   "name": "@voxgig/sdkgen-infrapack",
   "version": "0.0.23",
   "engines": {
-    "sdkgen": ">=4.76.0"
+    "sdkgen": ">=5.0.0"
   },
   "provides": {
     "target": [

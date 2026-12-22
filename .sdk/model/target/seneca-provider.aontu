@@ -8,7 +8,7 @@ main: kit: target: 'seneca-provider': {
   base: 'BASE'
   srcfeature: false
   # Each option it sets for the client goes at the path its record gives.
-  provides: { option: true }
+  provides: { option: 5 }
 
   phase: {
     entity:     { active: false }
