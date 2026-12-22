@@ -5,7 +5,7 @@ import {
   entityActions,
   opRequestShape, opParams, ownPoint, entityPath,
   collectDeps, repoInfo, packageVersion, apiName, envName,
-  authorInfo, contributorList, isAuthActive, isHttpBasicAuth,
+  authorInfo, contributorList, isAuthActive, fact,
   resolveAuthIn, resolveAuthName, resolveAuthPrefix, optionPath,
   SdkGenError,
   PUBLISHER, PUBLISHER_URL,
@@ -561,6 +561,9 @@ const Main = cmp(function Main(props: any) {
     sdkPkg, sdkVersion, sdkRepoUrl: repoInfo(model).repoUrl,
   })
 
+  const authFact = fact(model.main[KIT], 'auth')
+  const [keySlot, secretSlot] = Object.values(authFact.slot ?? {}).map(String)
+
   const provider = {
     Name, lower, ENV, sdkClass, pluginName, fileBase,
     sdkPkg, sdkVersion, entities,
@@ -601,17 +604,23 @@ const Main = cmp(function Main(props: any) {
     // model and strips the authorization header regardless of options, so
     // plumbing one anyway produces a credential path that cannot work.
     authActive: isAuthActive(model),
-    authBasic: isAuthActive(model) && isHttpBasicAuth(model),
     // Where the credential goes, resolved as the SDK's auth stage does.
+    authKind: authFact.kind,
     authIn: resolveAuthIn(model),
     authName: 'header' === resolveAuthIn(model) ?
       resolveAuthName(model).toLowerCase() : resolveAuthName(model),
     authPrefix: resolveAuthPrefix(model),
-    // Where the client takes each option the plugin sets or its documents
-    // name; null for one the model retires.
+    authSign: String(fact(model.main[KIT], 'schemes')
+      .find((s: any) => s.primary)?.hmac?.header ?? ''),
+    // The options the keymap's `apikey` and `secret` fill, by the primary
+    // scheme's slots; null where it lacks one or the model retires it.
+    credential: {
+      key: null == keySlot ? null : optionPath(model, keySlot),
+      secret: null == secretSlot ? null : optionPath(model, secretSlot),
+    },
+    // Where the client takes each other option the plugin sets or its
+    // documents name; null for one the model retires.
     option: {
-      apikey: optionPath(model, 'apikey'),
-      password: optionPath(model, 'password'),
       base: optionPath(model, 'base'),
       headers: optionPath(model, 'headers'),
       prefix: optionPath(model, 'path.prefix'),
@@ -1473,7 +1482,7 @@ ${actionBranch('remove',
 
   seneca.prepare(async function(this: any) {
     const sdkopts: any = Object.assign({}, options.sdk)
-${provider.authActive && null != provider.option.apikey ? `
+${provider.authActive && null != provider.credential.key ? `
     // The provider convention carries credentials, so honour an \`apikey\`
     // when one is configured.
     const res = await this.post('sys:provider,get:keymap,provider:${provider.lower}')
@@ -1491,16 +1500,16 @@ ${provider.authActive && null != provider.option.apikey ? `
     const apikey = [res?.keymap?.apikey?.value, res?.keymap?.api?.value]
       .find((value: any) => null != value && '' !== value)
 
-    // Hand the credential to the SDK as \`${provider.option.apikey}\`, NOT as an authorization
-    // HEADER. The SDK's own auth stage owns that header: it reads
-    // \`options.${provider.option.apikey}\`, and on every path where it finds none it DELETES
-    // \`authorization\` before the request goes out. A provider that set the
-    // header itself was therefore never authenticated — the SDK stripped the
-    // very thing it had just written, on every call, silently. The SDK also
-    // owns the scheme prefix, which is resolved from the API definition
-    // rather than assumed to be \`Bearer\`.
+    // Hand the credential to the SDK as \`${provider.credential.key}\`, the option its security
+    // scheme reads, NOT as an authorization HEADER. The SDK owns that header:
+    // it writes it from its options, and DELETES \`authorization\` before the
+    // request goes out on every path where it writes none. A provider that
+    // set the header itself was therefore never authenticated — the SDK
+    // stripped the very thing it had just written, on every call, silently.
+    // The SDK also owns the scheme prefix, which is resolved from the API
+    // definition rather than assumed to be \`Bearer\`.
     if (null != apikey && '' !== apikey) {
-      ${placeOption('sdkopts', provider.option.apikey, 'apikey')}
+      ${placeOption('sdkopts', provider.credential.key, 'apikey')}
     }
 
     // AN UNRESOLVED CREDENTIAL IS SAID OUT LOUD. This API declares
@@ -1519,15 +1528,16 @@ ${provider.authActive && null != provider.option.apikey ? `
           'unauthenticated and will fail on anything non-public',
       })
     }
-${provider.authBasic && null != provider.option.password ? `
-    // Genuine HTTP Basic Auth needs a SECOND credential (the SDK sends
-    // \`Authorization: Basic base64(${provider.option.apikey}:${provider.option.password})\`) — without it the SDK's
-    // auth stage treats the pair as incomplete and deletes the header, same
-    // as a missing ${provider.option.apikey}.
+${null != provider.credential.secret ? `
+    // ${'hmac' === provider.authKind ? `The signing scheme takes a SECOND credential: the SDK signs each request
+    // with \`${provider.credential.secret}\` as the secret of the key \`${provider.credential.key}\` names.` :
+    `HTTP Basic sends a SECOND credential with the first: the SDK sends
+    // \`Authorization: Basic base64(${provider.credential.key}:${provider.credential.secret})\`, with an empty password where
+    // none is set.`}
     const secret = res?.keymap?.secret?.value
 
     if (null != secret && '' !== secret) {
-      ${placeOption('sdkopts', provider.option.password, 'secret')}
+      ${placeOption('sdkopts', provider.credential.secret, 'secret')}
     }
 ` : ''}` : provider.authActive ? `
     // This API authenticates, but its SDK takes no credential option, so none

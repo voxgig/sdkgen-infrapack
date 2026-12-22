@@ -33,7 +33,7 @@ const { Script } = require('node:vm')
 const { stageConsumer, generateInto } = require('@voxgig/sdkgen/testkit')
 const { entityOps } = require('@voxgig/sdkgen')
 
-const { defs, buildApi, apiModel, MOVED_OPTIONS, MOVED_REQUIRED } = require('./support')
+const { defs, buildApi, apiModel, MOVED_OPTIONS, MOVED_USER, MOVED_REQUIRED } = require('./support')
 
 
 const PKG = Path.resolve(__dirname, '..')
@@ -2477,26 +2477,36 @@ describe('seneca-provider target, from its package', () => {
 
 
     // The provider rethrows SDK errors and Seneca serialises them into its
-    // log, so what the thrown error prints is what the log carries.
+    // log, so what the thrown error prints is what the log carries. A client
+    // takes a credential only where a scheme reads it, so this API has one.
     test('an SDK error thrown through the provider carries no credential', async () => {
       const CANARY = 'CANARY-APIKEY-k9x2m7q4p1'
-      const client = new sdk.module.DemoSDK({
-        apikey: CANARY,
-        utility: {
-          fetcher: async () => ({
-            status: 500, statusText: 'ERR',
-            headers: { get() { return undefined }, forEach() { } },
-            json: async () => ({ error: 'boom' }),
-          }),
-        },
-      })
-      const self = { shared: { sdk: client } }
+      const keyed = (await generateInto(consumer, {
+        model: consumerModel(consumer.sdk, ACCOUNT_ENTITY, API.replace('auth: false',
+          "auth: true, security: { type: 'http', in: 'header', name: 'Authorization', prefix: 'Bearer' }")),
+      })).files
+      const keyedSdk = compileSdk(keyed)
       let err = null
       try {
-        await entity.account.cmd.load.action.call(self, (d) => d, { q: { id: 'voxgig' }, ent: {} })
+        const client = new keyedSdk.module.DemoSDK({
+          token: CANARY,
+          utility: {
+            fetcher: async () => ({
+              status: 500, statusText: 'ERR',
+              headers: { get() { return undefined }, forEach() { } },
+              json: async () => ({ error: 'boom' }),
+            }),
+          },
+        })
+        const account = loadProvider(keyed, 'demo-provider', keyedSdk.module).account
+        await account.cmd.load.action.call({ shared: { sdk: client } }, (d) => d,
+          { q: { id: 'voxgig' }, ent: {} })
       }
       catch (e) {
         err = e
+      }
+      finally {
+        Fs.rmSync(keyedSdk.dir, { recursive: true, force: true })
       }
       ok(null != err, 'the 500 should have thrown through the provider')
 
@@ -2900,6 +2910,8 @@ describe('seneca-provider target, from its package', () => {
 
       ok(ref.includes('authorization: Basic'), 'the reference does not name the scheme')
       ok(ref.includes('`secret`'), 'the reference does not name the second key')
+      ok(ref.replace(/\s+/g, ' ').includes('the `apikey` key as its `username` option and the ' +
+        '`secret` key as its `password` option'), 'the reference does not name the options')
       ok(howto.includes("secret: { value: '$DEMO_SECRET' }"),
         'the how-to does not configure the secret')
       ok(!/bearer/i.test(ref + howto), 'a bearer header is claimed for basic auth')
@@ -2915,7 +2927,30 @@ describe('seneca-provider target, from its package', () => {
 
       const ref = String(files[Object.keys(files).find((p) => p.endsWith('/doc/reference.md'))])
       ok(ref.includes('`authorization: Bearer <apikey>`'), 'the bearer header is not named')
+      ok(ref.includes('the `apikey` key as its `token` option'), 'the token option is not named')
       ok(!ref.includes('`secret`'), 'a secret is claimed for a bearer scheme')
+    })
+
+
+    test('a signing scheme is documented with the key it signs with', async () => {
+      const api = API.replace("auth: false", "auth: true, security: { scheme: 'sig', type: 'hmac', " +
+        "hmac: { header: 'X-Signature', value: 'HMAC {id}:{signature}', sign: '{method} {path}' } }")
+      const { files } = await generateInto(consumer, {
+        model: consumerModel(consumer.sdk, '', api),
+      })
+
+      const ref = String(files[Object.keys(files).find((p) => p.endsWith('/doc/reference.md'))])
+      const howto = String(files[Object.keys(files).find((p) => p.endsWith('/doc/how-to.md'))])
+      const flat = (text) => text.replace(/\s+/g, ' ')
+
+      for (const [name, text] of [['reference', ref], ['how-to', howto]]) {
+        ok(flat(text).includes('the `apikey` key as its `key.id` option and the `secret` key as ' +
+          'its `key.secret` option, which the SDK signs each request with, sending a signature ' +
+          'in the `x-signature` header.'), 'the ' + name + ' does not name the signing key')
+      }
+      ok(howto.includes("secret: { value: '$DEMO_SECRET' }"),
+        'the how-to does not configure the secret')
+      ok(!/bearer|authorization:/i.test(ref + howto), 'a header is claimed for a signing scheme')
     })
 
 
@@ -3112,9 +3147,34 @@ describe('seneca-provider target, from its package', () => {
       })).files
 
       strictEqual((await sdkOptions(bearer,
-        { apikey: { value: '' }, api: { value: 'legacy' } })).apikey, 'legacy')
+        { apikey: { value: '' }, api: { value: 'legacy' } })).token, 'legacy')
       strictEqual((await sdkOptions(bearer,
-        { apikey: { value: 'current' }, api: { value: 'legacy' } })).apikey, 'current')
+        { apikey: { value: 'current' }, api: { value: 'legacy' } })).token, 'current')
+    })
+
+
+    // A client takes each credential at the option its scheme binds, so the
+    // keymap's two keys go where the primary scheme reads them.
+    test('the keymap\'s keys reach the options the primary scheme binds', async () => {
+      const KEYS = { apikey: { value: 'K1' }, secret: { value: 'S1' } }
+      const schemes = {
+        apikey: ["{ type: 'apiKey', in: 'header', name: 'X-Api-Key', prefix: '' }",
+          { apikey: 'K1' }],
+        bearer: ["{ type: 'http', in: 'header', name: 'Authorization', prefix: 'Bearer' }",
+          { token: 'K1' }],
+        basic: ["{ type: 'http', in: 'header', name: 'Authorization', prefix: 'Basic' }",
+          { username: 'K1', password: 'S1' }],
+        hmac: ["{ scheme: 'sig', type: 'hmac', hmac: { header: 'X-Signature', " +
+          "value: 'HMAC {id}:{signature}', sign: '{method} {path}' } }",
+        { key: { id: 'K1', secret: 'S1' } }],
+      }
+      for (const [kind, [security, want]] of Object.entries(schemes)) {
+        const { files } = await generateInto(consumer, {
+          model: consumerModel(consumer.sdk, '',
+            API.replace('auth: false', 'auth: true, security: ' + security)),
+        })
+        deepStrictEqual(await sdkOptions(files, KEYS), want, kind)
+      }
     })
 
   })
@@ -3132,7 +3192,7 @@ describe('seneca-provider target, from its package', () => {
     const AUTHORIZATION = 'Basic ' + Buffer.from('KEY02:SEC02').toString('base64')
 
     // Each option the provider sets or its documents name, retired.
-    const RETIRED = 'main: kit: option: {\n' + ['apikey', 'password', 'base', 'headers',
+    const RETIRED = 'main: kit: option: {\n' + ['username', 'password', 'base', 'headers',
       'path.prefix', 'path.suffix', 'system.fetch'].map((id) =>
       `  '${id}': { active: false, reason: 'not in this SDK' }\n`).join('') + '}\n'
 
@@ -3140,8 +3200,8 @@ describe('seneca-provider target, from its package', () => {
 
     before(async () => {
       const models = {
-        moved: [LOOPBACK, MOVED_OPTIONS],
-        required: [LOOPBACK, MOVED_OPTIONS, MOVED_REQUIRED],
+        moved: [LOOPBACK, MOVED_OPTIONS, MOVED_USER],
+        required: [LOOPBACK, MOVED_OPTIONS, MOVED_USER, MOVED_REQUIRED],
         retired: [RETIRED],
       }
       for (const [name, extra] of Object.entries(models)) {
@@ -3318,7 +3378,7 @@ describe('seneca-provider target, from its package', () => {
 
     // No file the provider is generated as names an SDK option where it was.
     function noneLeft(files) {
-      const left = /\bsdk: \{ (base|headers|prefix|suffix|system)\b|`sdk\.(base|headers)`|\| `(base|headers|system)` \||\| `prefix` \/ `suffix` \||usefully `base`|sdkopts\.(apikey|secret)\b/
+      const left = /\bsdk: \{ (base|headers|prefix|suffix|system)\b|`sdk\.(base|headers)`|\| `(base|headers|system)` \||\| `prefix` \/ `suffix` \||usefully `base`|sdkopts\.(apikey|secret|username|password)\b/
       for (const [path, content] of Object.entries(files)) {
         if (path.startsWith('seneca-provider/')) {
           ok(!left.test(String(content)), path + ' names an option where it was: ' +

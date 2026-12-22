@@ -199,8 +199,11 @@ function credentialWire(provider: any): string {
   if (!provider.authActive) {
     return ''
   }
-  if (provider.authBasic) {
+  if ('basic' === provider.authKind) {
     return `\`${provider.authName}: Basic <base64 of apikey:secret>\``
+  }
+  if ('hmac' === provider.authKind) {
+    return `a signature in the \`${provider.authSign}\` header`
   }
   const prefix = '' === provider.authPrefix ? '' : provider.authPrefix + ' '
   if ('header' === provider.authIn) {
@@ -210,6 +213,39 @@ function credentialWire(provider: any): string {
     return `the \`${provider.authName}\` query parameter`
   }
   return `the \`${provider.authName}\` ${provider.authIn}`
+}
+
+
+// Whether the plugin reads the keymap: the API authenticates, and the SDK
+// takes the credential its primary scheme binds.
+function credentialRead(provider: any): boolean {
+  return provider.authActive && null != provider.credential.key
+}
+
+
+// HTTP Basic sends an unset password as an empty one.
+function emptyPassword(provider: any): string {
+  return 'basic' === provider.authKind && null != provider.credential.secret ?
+    ' Without `secret`, the password is sent empty.' : ''
+}
+
+
+// The options the SDK takes the keymap's keys as, and what it sends.
+function credentialUse(provider: any): string {
+  const { key, secret } = provider.credential
+  const hands = `The plugin hands the SDK the \`apikey\` key as its \`${key}\` option` +
+    (null == secret ? '' : ` and the \`secret\` key as its \`${secret}\` option`)
+  return 'hmac' === provider.authKind ?
+    `${hands}, which the SDK signs each request with, sending ${credentialWire(provider)}.` :
+    `${hands}, which the SDK sends as ${credentialWire(provider)}.`
+}
+
+
+// Why the plugin reads no keymap.
+function noCredential(provider: any): string {
+  return provider.authActive ?
+    `The \`${provider.sdkClass}\` constructor takes no credential option` :
+    `The ${provider.api} definition declares no authentication`
 }
 
 
@@ -2485,8 +2521,9 @@ You should see:
 \`\`\`
 
 Two details of that configuration are worth a moment. The \`apikey\` is
-declared even though nothing here asks for credentials — ${provider.authActive ?
-      'an empty\nvalue simply means no credential is sent' :
+declared even though nothing here asks for credentials — ${credentialRead(provider) ?
+      'an empty\nvalue simply means no credential is sent' : provider.authActive ?
+      'the SDK takes\nno credential option, so the value is never read' :
       'this API declares\nno authentication, so the value is never read'}. Every Seneca
 provider is configured the same way, so an application that later moves
 to an authenticated service changes one value rather than its shape.
@@ -3205,8 +3242,8 @@ declares, so \`${base}\` is needed only to reach another one.`}`)
   }
 
 
-  if (!provider.authActive) {
-    sec('Send an API key', `The ${provider.api} definition declares no authentication, so this plugin
+  if (!credentialRead(provider)) {
+    sec('Send an API key', `${noCredential(provider)}, so this plugin
 reads no key and adds no credential to any request. The \`apikey\` entry in
 the provider configuration is the convention's shape, and stays empty:
 
@@ -3239,14 +3276,14 @@ provider's name:
 
 \`\`\`js
   .use('env', {
-    var: { $${provider.ENV}_APIKEY: String${provider.authBasic ?
+    var: { $${provider.ENV}_APIKEY: String${null != provider.credential.secret ?
         `, $${provider.ENV}_SECRET: String` : ''} },
   })
   .use('provider', {
     provider: {
       ${provider.lower}: {
         keys: {
-          apikey: { value: '$${provider.ENV}_APIKEY' },${provider.authBasic ? `
+          apikey: { value: '$${provider.ENV}_APIKEY' },${null != provider.credential.secret ? `
           secret: { value: '$${provider.ENV}_SECRET' },` : ''}
         },
       },
@@ -3254,10 +3291,8 @@ provider's name:
   })
 \`\`\`
 
-Every request then carries ${credentialWire(provider)}.${provider.authBasic ? `
-HTTP Basic needs the pair: with either \`apikey\` or \`secret\` missing, no
-credential is sent.` : ''} An absent
-or empty key sends no credential at all, so an API that needs none
+${credentialUse(provider)}${emptyPassword(provider)} An absent
+or empty \`apikey\` sends no credential at all, so an API that needs none
 is configured in exactly the same shape with an empty value — which is
 why it is worth writing even when there is nothing to send. An
 application that later moves to an authenticated service then changes one
@@ -4183,25 +4218,24 @@ it is absent, \`null\` or the empty string.
 
     Content(`
 ## Authentication keys
-${!provider.authActive ? `
-The ${provider.api} definition declares no authentication. The plugin reads
+${!credentialRead(provider) ? `
+${noCredential(provider)}. The plugin reads
 no key and adds no credential to any request: \`sys:provider,get:keymap\` is
 never posted. An \`apikey\` configured under this provider's name is
 accepted, for uniformity with other providers, and ignored.
 ` : `
-The plugin follows the provider convention: if an \`apikey\` key is
-configured and non-empty, it is sent as ${credentialWire(provider)} on every
-request.${provider.authBasic ? ` HTTP Basic needs a second key, \`secret\`; with
-either missing, no credential is sent.` : ''} If the provider is not
-registered, or the key is absent or empty, no credential is added and
-startup proceeds with a warning in the log.
+The plugin follows the provider convention, and reads the \`apikey\` key${null != provider.credential.secret ?
+      ' and the\n`secret` key' : ''} configured under this provider's name.
+${credentialUse(provider)}${emptyPassword(provider)} If the provider is not
+registered, or the \`apikey\` key is absent or empty, no credential is added
+and startup proceeds with a warning in the log.
 
 \`\`\`js
   .use('provider', {
     provider: {
       ${provider.lower}: {
         keys: {
-          apikey: { value: '$${provider.ENV}_APIKEY' },${provider.authBasic ? `
+          apikey: { value: '$${provider.ENV}_APIKEY' },${null != provider.credential.secret ? `
           secret: { value: '$${provider.ENV}_SECRET' },` : ''}
         },
       },
@@ -4209,7 +4243,7 @@ startup proceeds with a warning in the log.
   })
 \`\`\`
 
-The key is read once, during \`seneca.prepare()\`, by posting
+${null == provider.credential.secret ? 'The key is' : 'The keys are'} read once, during \`seneca.prepare()\`, by posting
 \`sys:provider,get:keymap,provider:${provider.lower}\`.${null == provider.option.headers ? '' : ` A header supplied
 through the \`sdk.${provider.option.headers}\` option takes precedence over the one the key
 would set.`}
@@ -4222,7 +4256,8 @@ surrounding convention and tooling resolve:
 | Variable | Read by | Purpose |
 | -------- | ------- | ------- |
 | \`$${provider.ENV}_APIKEY\` | \`@seneca/env\` | Supplies the \`apikey\` value when the key is declared as \`'$${provider.ENV}_APIKEY'\`, as above. |
-`)
+${credentialRead(provider) && null != provider.credential.secret ? `| \`$${provider.ENV}_SECRET\` | \`@seneca/env\` | Supplies the \`secret\` value when the key is declared as \`'$${provider.ENV}_SECRET'\`, as above. |
+` : ''}`)
     if (live) {
       Content(`| \`$${provider.ENV}_TEST_BASE\` | The test suite and the manual scripts | Base URL for the live tests. Defaults to \`${provider.liveBase}\`. |
 `)
@@ -4616,11 +4651,16 @@ by hand. Nothing about the mapping is waiting to be written.
 `)
     }
 
-    Content(provider.authActive ? `## Credentials, whether or not the API needs them
+    Content(credentialRead(provider) ? `## Credentials, whether or not the API needs them
 
 At startup the plugin asks \`@seneca/provider\` for the keymap of
-\`${provider.lower}\` and sends the \`apikey\` as ${credentialWire(provider)}
-when one is configured.
+\`${provider.lower}\`. ${credentialUse(provider)} Each key is handed over
+only when it is configured.
+` : provider.authActive ? `## Credentials, which the SDK does not take
+
+${noCredential(provider)}, so the plugin plumbs no credential: it does not
+ask \`@seneca/provider\` for a keymap at startup, and adds nothing to a
+request.
 ` : `## Credentials, for an API that declares none
 
 The ${provider.api} definition declares no authentication, so the plugin
