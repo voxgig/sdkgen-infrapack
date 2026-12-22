@@ -31,9 +31,9 @@ type Bound = {
 
 type Pair = { key: string, value: string, disabled?: boolean, description?: string }
 
-// The variables that stand for client options: the base URL, and the
-// options the primary scheme binds, slot by slot.
-type Keys = { base: string, credential: string, secret: string }
+// The variables that stand for client options: the base URL, the options the
+// primary scheme binds, slot by slot, and those the token exchange sends.
+type Keys = { base: string, credential: string, secret: string, clientId: string, clientSecret: string, refresh: string }
 
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -240,12 +240,16 @@ function textOf(model: any): any {
 
 // Named at each option's path, or by its id where the model retires it.
 function optionKeys(model: any): Keys {
+  const named = (id: string) => optionPath(model, id) ?? id
   const [credential, secret] = Object.values(fact(model.main[KIT], 'auth').slot ?? {})
-    .map((id: any) => optionPath(model, String(id)) ?? String(id))
+    .map((id: any) => named(String(id)))
   return {
-    base: optionPath(model, 'base') ?? 'base',
+    base: named('base'),
     credential: credential ?? 'apikey',
     secret: secret ?? 'secret',
+    clientId: named('client.id'),
+    clientSecret: named('client.secret'),
+    refresh: named('refresh'),
   }
 }
 
@@ -285,7 +289,7 @@ function exchangeSettings(model: any): any {
 
 // What the token endpoint takes, as the definition declares it: the media
 // type and each field, or why the collection cannot send it.
-function tokenRequest(x: any, resolved: any): { media?: string, fields?: [string, string][], why?: string } {
+function tokenRequest(x: any, keys: Keys, resolved: any): { media?: string, fields?: [string, string][], why?: string } {
   if (CLIENT_GRANT === x.grant) {
     return { media: FORM, fields: [['grant_type', CLIENT_GRANT], ...('' === x.scope ? [] : [['scope', x.scope]])] as [string, string][] }
   }
@@ -319,7 +323,7 @@ function tokenRequest(x: any, resolved: any): { media?: string, fields?: [string
   if (null != props && null == props[x.request]) {
     return { why: 'its token endpoint takes no `' + x.request + '` field' }
   }
-  fields.push([x.request, '{{refresh_token}}'])
+  fields.push([x.request, '{{' + keys.refresh + '}}'])
   const unknown = (Array.isArray(schema.required) ? schema.required : [])
     .filter((name: string) => !fields.some(([k]) => k === name))
   if (0 < unknown.length) {
@@ -349,7 +353,7 @@ function authOf(model: any, keys: Keys, notes: Note[], resolved?: any): any {
       'cookie' === where ? 'cookie' : 'apikey'
 
   const x = exchangeSettings(model)
-  const sent = null == x ? null : tokenRequest(x, resolved)
+  const sent = null == x ? null : tokenRequest(x, keys, resolved)
   const exchange = null == sent?.media ? null : {
     ...x,
     media: sent.media,
@@ -357,7 +361,7 @@ function authOf(model: any, keys: Keys, notes: Note[], resolved?: any): any {
     target: '' !== x.url ? x.url : '{{' + keys.base + '}}/' + x.path,
   }
   const credentials = null == x ? [keys.credential] : null == exchange ? ['access_token'] :
-    CLIENT_GRANT === x.grant ? ['client_id', 'client_secret'] : ['refresh_token']
+    CLIENT_GRANT === x.grant ? [keys.clientId, keys.clientSecret] : [keys.refresh]
 
   return {
     kind, in: where, name, prefix, exchange, credentials,
