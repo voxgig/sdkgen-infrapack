@@ -45,13 +45,15 @@ const CMP = Path.join(PKG, '.build', 'cmp', 'seneca-provider')
 // `@voxgig/sdkgen` is shimmed to the resolved package rather than left to
 // Node: the component requires it by bare name, which is right for a consumer
 // (it has the dependency) and resolvable here only because this package
-// devDepends on it. Shimming keeps the two readings the same one.
+// devDepends on it. Shimming keeps the two readings the same one. A sibling
+// module that is not shimmed loads from the component's own folder.
 function loadComponent(file, extraShims = {}) {
   const path = Path.join(CMP, file.replace(/\.ts$/, '.js'))
   const js = Fs.readFileSync(path, 'utf8')
 
   const shims = { '@voxgig/sdkgen': require('@voxgig/sdkgen'), ...extraShims }
-  const req = (p) => (p in shims ? shims[p] : require(p))
+  const req = (p) => (p in shims ? shims[p] :
+    require(p.startsWith('.') ? Path.join(Path.dirname(path), p) : p))
 
   const mod = { exports: {} }
   const fn = new Function(
@@ -1121,6 +1123,16 @@ describe('seneca-provider target, from its package', () => {
   })
 
 
+  test('generating it takes no language from sdkgen\'s frozen tables', async () => {
+    const { legacyUses } = require('@voxgig/sdkgen/dist/legacy/language.js')
+    legacyUses()
+    await generateInto(consumer, { model: consumerModel(consumer.sdk) })
+    deepStrictEqual(legacyUses(), [],
+      'a target here passed a language\'s name to an sdkgen helper, or supplies no ' +
+      '.sdk/src/cmp/<target>/Language_<target>.ts')
+  })
+
+
   test('package add installs the target', () => {
     const files = consumer.files()
 
@@ -1363,7 +1375,7 @@ describe('seneca-provider target, from its package', () => {
           + 'support, so out-of-tree generation cannot be expressed here')
       }
 
-      const { outside } = await generateInto(consumer, {
+      const { files, outside } = await generateInto(consumer, {
         model: consumerModel(consumer.sdk,
           "main: kit: target: 'seneca-provider': output: path: '" + OUT + "'\n"
           + overlay),
@@ -1373,8 +1385,9 @@ describe('seneca-provider target, from its package', () => {
       const pkg = JSON.parse(outside[OUT]['package.json'])
       const sdkpkg = Object.keys(pkg.dependencies)
         .find((n) => !n.startsWith('@seneca/'))
+      const tspkg = JSON.parse(files['ts/package.json']).name
 
-      return { pkg, sdkpkg, spec: pkg.dependencies[sdkpkg] }
+      return { pkg, sdkpkg, tspkg, spec: pkg.dependencies[sdkpkg] }
     }
 
 
@@ -1384,6 +1397,8 @@ describe('seneca-provider target, from its package', () => {
 
       ok(/^\^\d+\.\d+\.\d+/.test(got.spec),
         'default dependency is not a pinned version: ' + got.spec)
+      strictEqual(got.sdkpkg, got.tspkg,
+        'the provider depends on a package other than the one the ts target names')
     })
 
 
@@ -1653,9 +1668,13 @@ describe('seneca-provider target, from its package', () => {
 
     const SDKSRC = () => Path.join(consumer.root, '.sdksrc')
 
-    // The SDK's compiled model as `make sdk-src` would fetch it.
-    // Whatever the installed sdkgen derives for this model.
-    const DERIVED = require('@voxgig/sdkgen').packageName({ name: 'demo' }, 'npm')
+    // The SDK's compiled model as `make sdk-src` would fetch it, under the
+    // name its own ts target gives its package.
+    let DERIVED
+    before(async () => {
+      const { files } = await generateInto(consumer, { model: consumerModel(consumer.sdk) })
+      DERIVED = JSON.parse(files['ts/package.json']).name
+    })
 
     function fetchSdk(version, change = (_kit) => { }, name = DERIVED) {
       const model = standaloneModel(consumer.sdk)

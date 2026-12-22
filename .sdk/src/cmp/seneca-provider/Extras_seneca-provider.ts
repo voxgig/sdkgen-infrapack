@@ -1,10 +1,11 @@
 import {
   cmp, each,
   File, Content, Folder,
-  jsKey, jsProp,
   npmTrustScript,
   pointSegments,
 } from '@voxgig/sdkgen'
+
+import { jsKey, jsProp } from './Language_seneca-provider'
 
 
 
