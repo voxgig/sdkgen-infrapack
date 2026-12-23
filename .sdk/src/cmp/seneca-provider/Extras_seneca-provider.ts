@@ -1295,7 +1295,7 @@ async function makeSeneca(pluginopts) {
     })
     .use('provider', {
       provider: {
-        ${provider.lower}: {
+        ${jsKey(provider.lower)}: {
           keys: {
             apikey: { value: '$${provider.ENV}_APIKEY' },
           },
@@ -1336,7 +1336,7 @@ async function makeSeneca() {
     .use('entity')
     .use('provider', {
       provider: {
-        ${provider.lower}: {
+        ${jsKey(provider.lower)}: {
           keys: {
             apikey: { value: '' },
           },
@@ -1876,7 +1876,7 @@ const seneca = Seneca()
   .use('env', { var: { $${provider.ENV}_APIKEY: '' } })
   .use('provider', {
     provider: {
-      ${provider.lower}: {
+      ${jsKey(provider.lower)}: {
         keys: { apikey: { value: '$${provider.ENV}_APIKEY' } },
       },
     },
@@ -3250,7 +3250,7 @@ the provider configuration is the convention's shape, and stays empty:
 \`\`\`js
   .use('provider', {
     provider: {
-      ${provider.lower}: {
+      ${jsKey(provider.lower)}: {
         keys: {
           apikey: { value: '' },
         },
@@ -3281,7 +3281,7 @@ provider's name:
   })
   .use('provider', {
     provider: {
-      ${provider.lower}: {
+      ${jsKey(provider.lower)}: {
         keys: {
           apikey: { value: '$${provider.ENV}_APIKEY' },${null != provider.credential.secret ? `
           secret: { value: '$${provider.ENV}_SECRET' },` : ''}
@@ -4233,7 +4233,7 @@ and startup proceeds with a warning in the log.
 \`\`\`js
   .use('provider', {
     provider: {
-      ${provider.lower}: {
+      ${jsKey(provider.lower)}: {
         keys: {
           apikey: { value: '$${provider.ENV}_APIKEY' },${null != provider.credential.secret ? `
           secret: { value: '$${provider.ENV}_SECRET' },` : ''}

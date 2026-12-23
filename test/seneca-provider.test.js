@@ -1049,13 +1049,13 @@ function saveMsg(data, extra) {
 }
 
 
-function consumerModel(sdk, extra, api = API) {
+function consumerModel(sdk, extra, api = API, name = 'demo') {
   const src = [
     '@"@voxgig/apidef/model/apidef.aontu"',
     '@"@voxgig/sdkgen/model/sdkgen.aontu"',
     '@"target/target-index.aontu"',
     '@"feature/feature-index.aontu"',
-    "name: 'demo'",
+    'name: ' + JSON.stringify(name),
     api,
     extra || '',
   ].join('\n')
@@ -2081,6 +2081,31 @@ describe('seneca-provider target, from its package', () => {
         ok(!/^\s+3ds_session\d?: /m.test(String(suite[1])),
           'a bare digit-leading key survived in the generated test SEED map')
       }
+    })
+
+
+  test('a provider whose name holds a hyphen generates a suite that parses',
+    async () => {
+      const { files } = await generateInto(consumer, {
+        model: consumerModel(consumer.sdk, '', API, 'demo-api'),
+      })
+
+      const suite = Object.entries(files)
+        .find(([p]) => /test\/.*\.test\.js$/.test(p))
+      ok(suite, 'no provider test suite generated:\n  ' +
+        Object.keys(files).join('\n  '))
+      new Script(String(suite[1]))
+
+      // The provider's name keys its configuration in the suite and in every
+      // example the documents show.
+      const texts = Object.entries(files)
+        .filter(([p]) => /\.(js|md)$/.test(p) && !/\/node_modules\//.test(p))
+        .map(([p, text]) => [p, String(text)])
+      for (const [p, text] of texts) {
+        ok(!/^\s+demo-api: \{/m.test(text), p + ' keys the provider by a bare demo-api')
+      }
+      ok(texts.some(([, text]) => text.includes("'demo-api': {")),
+        'no file keys the provider by its quoted name')
     })
 
 
