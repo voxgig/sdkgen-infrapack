@@ -57,10 +57,11 @@ function exchangeScript(auth: any, guarded: boolean): string[] {
   const x = auth.exchange
   const value = (v: string) => /^\{\{[^{}]+\}\}$/.test(v) ? 'pm.variables.get(' + js(v.slice(2, -2)) + ')' : js(v)
   const client = 'client_credentials' === x.grant
+  const [clientId, clientSecret] = auth.credentials
   const form = 'application/x-www-form-urlencoded' === x.media
   const header = [js('Content-Type') + ': ' + js(x.media),
-    ...(client ? ['"Authorization": "Basic " + btoa(form(pm.variables.get("client_id")) + ":" + ' +
-      'form(pm.variables.get("client_secret")))'] : [])]
+    ...(client ? ['"Authorization": "Basic " + btoa(form(pm.variables.get(' + js(clientId) + ')) + ":" + ' +
+      'form(pm.variables.get(' + js(clientSecret) + ')))'] : [])]
   const body = form ?
     '{ mode: "urlencoded", urlencoded: [' + x.fields.map(([k, v]: [string, string]) =>
       '{ key: ' + js(k) + ', value: ' + value(v) + ' }').join(', ') + '] }' :

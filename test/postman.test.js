@@ -26,7 +26,7 @@ const { stageConsumer, generateInto } = require('@voxgig/sdkgen/testkit')
 const { applyFacts } = require('@voxgig/sdkgen')
 
 const {
-  PKG, defs, buildApi, apiModel, compileConsumer, MOVED_OPTIONS, MOVED_REQUIRED,
+  PKG, defs, buildApi, apiModel, compileConsumer, MOVED_OPTIONS, MOVED_USER, MOVED_REQUIRED,
 } = require('./support')
 const { makeMock, resolveRefs } = require('./mock')
 
@@ -93,6 +93,7 @@ function model(entity, opts = {}) {
         flow: opts.flow || {},
         ...(opts.config ? { config: opts.config } : {}),
         ...(opts.feature ? { feature: opts.feature } : {}),
+        ...(opts.option ? { option: opts.option } : {}),
       },
     },
   })
@@ -423,9 +424,9 @@ describe('postman: derivation', () => {
       [{ security: { in: 'query', name: 'api_key', type: 'apiKey' } },
         { type: 'apikey', credentials: { key: 'api_key', value: '{{apikey}}', in: 'query' } }],
       [{ security: { in: 'header', name: 'Authorization', prefix: 'Basic', type: 'http' } },
-        { type: 'basic', credentials: { username: '{{apikey}}', password: '{{secret}}' } }],
+        { type: 'basic', credentials: { username: '{{username}}', password: '{{password}}' } }],
       [{ security: { in: 'header', name: 'Authorization', prefix: 'Bearer', type: 'http' } },
-        { type: 'bearer', credentials: { token: '{{apikey}}' } }],
+        { type: 'bearer', credentials: { token: '{{token}}' } }],
     ]
     for (const [info, want] of cases) {
       const cat = catalogue(model({
@@ -446,6 +447,24 @@ describe('postman: derivation', () => {
       },
     }, { info: { auth: undefined, security: { in: 'cookie', name: 'session', type: 'apiKey' } } }))
     deepStrictEqual(requestsOf(cookie, 'thing')[0].headers, [{ key: 'Cookie', value: 'session={{apikey}}' }])
+  })
+
+
+  test('a scheme that signs each request is left out, and said to be', () => {
+    const cat = catalogue(model({
+      thing: {
+        name: 'thing', id: { field: 'id', name: 'id' }, fields: { id: field('id') },
+        op: { list: { name: 'list', points: [point('GET', '/thing', ['thing'])] } },
+      },
+    }, { info: { auth: undefined, security: { scheme: 'sig', type: 'hmac',
+      hmac: { header: 'X-Signature', value: 'HMAC {id}:{signature}', sign: '{method} {path}' } } } }))
+    const out = collectionFiles(cat)
+    strictEqual(YAML.parse(out['collections/Demo API/.resources/definition.yaml']).auth, undefined)
+    deepStrictEqual(YAML.parse(out['environments/demo.environment.yaml']).values.map((v) => v.key), ['base'])
+    deepStrictEqual(requestsOf(cat, 'thing')[0].headers ?? [], [])
+    ok(out['README.md'].includes('## Not in these collections\n\n' +
+      '- the `sig` scheme signs each request with HMAC, which these collections leave for you to add'),
+    out['README.md'])
   })
 
 
@@ -864,9 +883,10 @@ describe('postman: credentials', () => {
     },
   }
   const secrets = (exchange) => ({ secrets: { name: 'secrets', active: true, config: { options: { exchange } } } })
-  const withExchange = (on, exchange = EXCHANGE, extra = {}) => model(thing, {
+  const withExchange = (on, exchange = EXCHANGE, extra = {}, option = undefined) => model(thing, {
     info: { auth: undefined, security: { ...BEARER, exchange } },
     feature: secrets({ active: on, grant: 'refresh_token', path: 'auth/token', request: 'refresh_token', ...extra }),
+    option,
   })
 
   // A token endpoint as the issue's definition declares it: a form, with a
@@ -899,18 +919,18 @@ describe('postman: credentials', () => {
   test('with the exchange off, the key itself is sent as the scheme declares and nothing is traded', () => {
     const cat = flowCat(withExchange(false), FORM_TOKEN)
     const { id, name, ...auth } = definition(cat).auth[0]
-    deepStrictEqual(auth, { type: 'bearer', credentials: { token: '{{apikey}}' } })
+    deepStrictEqual(auth, { type: 'bearer', credentials: { token: '{{token}}' } })
     strictEqual(definition(cat).scripts, undefined)
     strictEqual(flows(cat).scripts, undefined)
-    deepStrictEqual(envKeys(cat), ['base', 'apikey'])
+    deepStrictEqual(envKeys(cat), ['base', 'token'])
     const readme = files(cat)['README.md']
-    ok(readme.includes('The credential a run needs is `apikey`, which each request sends as the bearer token.'), readme)
+    ok(readme.includes('The credential a run needs is `token`, which each request sends as the bearer token.'), readme)
     ok(!/access_token|refresh_token/.test(readme), readme)
-    ok(readme.includes('--env-var apikey=...'), readme)
+    ok(readme.includes('--env-var token=...'), readme)
 
     const absent = flowCat(model(thing, { info: { auth: undefined, security: { ...BEARER, exchange: EXCHANGE } } }))
     strictEqual(definition(absent).scripts, undefined, 'an exchange without the secrets feature ran')
-    deepStrictEqual(envKeys(absent), ['base', 'apikey'])
+    deepStrictEqual(envKeys(absent), ['base', 'token'])
   })
 
 
@@ -924,22 +944,23 @@ describe('postman: credentials', () => {
       ok(code.includes('url: pm.variables.replaceIn("{{base}}/oauth/token")'), code)
       ok(code.includes('header: { "Content-Type": "application/x-www-form-urlencoded" }'), code)
       ok(code.includes('body: { mode: "urlencoded", urlencoded: [{ key: "grant_type", value: "refresh_token" }, ' +
-        '{ key: "refresh_token", value: pm.variables.get("refresh_token") }] }'), code)
-      ok(code.includes('if (!given("access_token") && given("refresh_token")'), code)
-      ok(!code.includes('apikey') && !code.includes('application/json'), code)
+        '{ key: "refresh_token", value: pm.variables.get("refresh") }] }'), code)
+      ok(code.includes('if (!given("access_token") && given("refresh")'), code)
+      ok(!code.includes('"token"') && !code.includes('"refresh_token")') && !code.includes('application/json'), code)
     }
-    deepStrictEqual(envKeys(cat), ['base', 'refresh_token'])
+    deepStrictEqual(envKeys(cat), ['base', 'refresh'])
     const readme = files(cat)['README.md']
-    ok(readme.includes('The credential a run needs is `refresh_token`. Once a run, the collections\n' +
+    ok(readme.includes('The credential a run needs is `refresh`. Once a run, the collections\n' +
       'trade it at `POST {{base}}/oauth/token`, sending `application/x-www-form-urlencoded`,'), readme)
-    ok(readme.includes('--env-var refresh_token=...'), readme)
-    ok(!readme.includes('apikey'), readme)
+    ok(readme.includes('--env-var refresh=...'), readme)
+    ok(!/`token`|`refresh_token`/.test(readme), readme)
+    ok(!/--env-var (token|refresh_token)=/.test(readme), readme)
 
     const json = flowCat(withExchange(true), tokenDef({
       'application/json': { schema: { type: 'object', required: ['refresh_token'], properties: { refresh_token: { type: 'string' } } } },
     }))
     ok(definition(json).scripts[0].code.includes('header: { "Content-Type": "application/json" },\n' +
-      '    body: { mode: "raw", raw: JSON.stringify({ "refresh_token": pm.variables.get("refresh_token") }) }'),
+      '    body: { mode: "raw", raw: JSON.stringify({ "refresh_token": pm.variables.get("refresh") }) }'),
     definition(json).scripts[0].code)
   })
 
@@ -948,11 +969,56 @@ describe('postman: credentials', () => {
     const cat = flowCat(withExchange(true, { ...EXCHANGE, grant: 'client_credentials', scope: 'things:read' }))
     const code = definition(cat).scripts[0].code
     ok(code.includes('"Content-Type": "application/x-www-form-urlencoded", "Authorization": "Basic " + ' +
-      'btoa(form(pm.variables.get("client_id")) + ":" + form(pm.variables.get("client_secret")))'), code)
+      'btoa(form(pm.variables.get("client.id")) + ":" + form(pm.variables.get("client.secret")))'), code)
     ok(code.includes('urlencoded: [{ key: "grant_type", value: "client_credentials" }, { key: "scope", value: "things:read" }]'), code)
-    deepStrictEqual(envKeys(cat), ['base', 'client_id', 'client_secret'])
-    ok(files(cat)['README.md'].includes('The credentials a run needs are `client_id` and `client_secret`.'),
-      files(cat)['README.md'])
+    deepStrictEqual(envKeys(cat), ['base', 'client.id', 'client.secret'])
+    const readme = files(cat)['README.md']
+    ok(readme.includes('The credentials a run needs are `client.id` and `client.secret`.'), readme)
+    ok(readme.includes('--env-var client.id=... \\\n  --env-var client.secret=...'), readme)
+    ok(!/client_id|client_secret/.test(readme + code), readme + code)
+
+    const scoped = flowCat(model(thing, {
+      info: { auth: undefined, security: { ...BEARER, exchange: { ...EXCHANGE, grant: 'client_credentials' } } },
+      feature: secrets({ active: true }),
+      option: { 'client.scope': { default: 'things:write' } },
+    }))
+    ok(definition(scoped).scripts[0].code.includes('{ key: "scope", value: "things:write" }'),
+      'the scope the client option gives is not asked for')
+  })
+
+
+  // A hand-built model carries no option records of its own, so each record
+  // here gives the default sdkgen's base model would.
+  test('the exchange\'s variables are named at the paths the model gives its options', () => {
+    const moved = {
+      'client.id': { path: 'oauth.client', default: '' },
+      'client.secret': { path: 'oauth.secret', default: '' },
+      refresh: { path: 'oauth.refresh', default: '' },
+    }
+
+    const refresh = flowCat(withExchange(true, EXCHANGE, {}, moved), FORM_TOKEN)
+    for (const doc of [definition(refresh), flows(refresh)]) {
+      const code = doc.scripts[0].code
+      ok(code.includes('{ key: "refresh_token", value: pm.variables.get("oauth.refresh") }'), code)
+      ok(code.includes('if (!given("access_token") && given("oauth.refresh")'), code)
+    }
+    deepStrictEqual(envKeys(refresh), ['base', 'oauth.refresh'])
+    const readme = files(refresh)['README.md']
+    ok(readme.includes('The credential a run needs is `oauth.refresh`.'), readme)
+    ok(readme.includes('--env-var oauth.refresh=...'), readme)
+
+    const client = flowCat(withExchange(true, { ...EXCHANGE, grant: 'client_credentials' }, {}, moved))
+    const code = definition(client).scripts[0].code
+    ok(code.includes('btoa(form(pm.variables.get("oauth.client")) + ":" + form(pm.variables.get("oauth.secret")))'), code)
+    ok(code.includes('if (!given("access_token") && given("oauth.client") && given("oauth.secret")'), code)
+    deepStrictEqual(envKeys(client), ['base', 'oauth.client', 'oauth.secret'])
+    ok(files(client)['README.md'].includes('The credentials a run needs are `oauth.client` and `oauth.secret`.'),
+      files(client)['README.md'])
+
+    const retired = flowCat(withExchange(true, EXCHANGE, {}, {
+      refresh: { active: false, reason: 'not in this SDK', default: '' },
+    }), FORM_TOKEN)
+    deepStrictEqual(envKeys(retired), ['base', 'refresh'], 'a retired option is not named after itself')
   })
 
 
@@ -999,9 +1065,9 @@ describe('postman: credentials', () => {
     const dir = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'postman-exchange-'))
     try {
       const runs = [
-        [flowCat(withExchange(true), FORM_TOKEN), ['refresh_token=r 1']],
-        [flowCat(withExchange(true, { ...EXCHANGE, grant: 'client_credentials' })), ['client_id=c!1', 'client_secret=s 2']],
-        [flowCat(withExchange(false), FORM_TOKEN), ['apikey=key-1']],
+        [flowCat(withExchange(true), FORM_TOKEN), ['refresh=r 1']],
+        [flowCat(withExchange(true, { ...EXCHANGE, grant: 'client_credentials' })), ['client.id=c!1', 'client.secret=s 2']],
+        [flowCat(withExchange(false), FORM_TOKEN), ['token=key-1']],
       ]
       const got = []
       for (const [i, [cat, vars]] of runs.entries()) {
@@ -1072,7 +1138,7 @@ main: kit: target: 'seneca-provider': active: false
 
     const src = ['@"@voxgig/apidef/model/apidef.aontu"', '@"@voxgig/sdkgen/model/sdkgen.aontu"',
       '@"target/target-index.aontu"', '@"feature/feature-index.aontu"', "name: 'demo'",
-      API, MOVED_OPTIONS, MOVED_REQUIRED].join('\n')
+      API, MOVED_OPTIONS, MOVED_USER, MOVED_REQUIRED].join('\n')
     const path = Path.join(consumer.sdk, 'model', 'moved-test.aontu')
     Fs.writeFileSync(path, src)
     const errs = []
@@ -1103,14 +1169,14 @@ main: kit: target: 'seneca-provider': active: false
     deepStrictEqual(unread.flatMap((l) => l.targets ?? []), [])
 
     const env = YAML.parse(files['environments/demo.environment.yaml'])
-    deepStrictEqual(env.values.map((v) => v.key), ['endpoint.base', 'login.value', 'login.pass'])
+    deepStrictEqual(env.values.map((v) => v.key), ['endpoint.base', 'login.user', 'login.pass'])
     strictEqual(env.values[0].value, 'http://localhost:8901')
 
     const definition = YAML.parse(files['collections/Demo/.resources/definition.yaml'])
     strictEqual(definition.variables['endpoint.base'], 'http://localhost:8901')
     const { id, name, ...auth } = definition.auth[0]
     deepStrictEqual(auth, { type: 'basic',
-      credentials: { username: '{{login.value}}', password: '{{login.pass}}' } })
+      credentials: { username: '{{login.user}}', password: '{{login.pass}}' } })
 
     const requests = Object.entries(files).filter(([p]) => p.endsWith('.request.yaml'))
     ok(0 < requests.length, 'no request generated')
@@ -1119,13 +1185,13 @@ main: kit: target: 'seneca-provider': active: false
     }
 
     const readme = files['README.md']
-    ok(readme.includes('The credential a run needs is `login.value`, which each request sends as ' +
+    ok(readme.includes('The credential a run needs is `login.user`, which each request sends as ' +
       'the user name of HTTP Basic, with `login.pass` as its password where the API asks for one.'),
     readme)
-    ok(readme.includes('--env-var login.value=... \\\n  --env-var login.pass=...'), readme)
+    ok(readme.includes('--env-var login.user=... \\\n  --env-var login.pass=...'), readme)
 
     for (const [p, text] of Object.entries(files)) {
-      ok(!/\{\{(base|apikey|secret)\}\}|`(base|apikey|secret)`|^\s*- key: (base|apikey|secret)$/m.test(text),
+      ok(!/\{\{(base|apikey|secret|username|password)\}\}|`(base|apikey|secret|username|password)`|^\s*- key: (base|apikey|secret|username|password)$/m.test(text),
         p + ' names an option where it was')
     }
   })
@@ -1154,7 +1220,7 @@ main: kit: target: 'seneca-provider': active: false
         const res = await postman(['collection', 'run', 'collections/Demo flows',
           '--environment', 'environments/demo.environment.yaml',
           '--env-var', 'endpoint.base=http://127.0.0.1:' + server.address().port,
-          '--env-var', 'login.value=key-1', '--env-var', 'login.pass=sec-1'], dir)
+          '--env-var', 'login.user=key-1', '--env-var', 'login.pass=sec-1'], dir)
         strictEqual(res.code, 0, res.out.slice(-2000))
         deepStrictEqual(seen, [['GET', '/thing', 'Basic ' + Buffer.from('key-1:sec-1').toString('base64')]])
       }

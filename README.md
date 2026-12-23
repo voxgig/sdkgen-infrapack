@@ -43,29 +43,35 @@ the error at generation are where the requirement lives.
 
 A project's model can move an SDK client option to another path, or retire it,
 with an option record under `main: kit: option`. Both targets read those
-records, and say so with `provides: { option: true }`:
+records, and say so with `provides: { option: 5 }`, the option table of sdkgen
+5.
 
-- `seneca-provider` hands the keymap's credential to the SDK at the `apikey`
-  option's path, and the HTTP Basic password at the `password` option's. Its
-  documents and generated tests name the base URL, headers, path fragments and
-  fetch override at theirs, and leave out an option the model retires. The
-  keymap's own keys, `apikey`, `api` and `secret`, belong to the provider
-  convention and do not move.
-- `postman` names the variable holding the server's URL after the `base`
-  option's path, and the credentials' after the `apikey` and `password`
-  options', so a model that moves `apikey` to `login.value` gets an
-  environment asking for `login.value`. A retired option's variable keeps the
-  name it had, as a request still needs the value.
+The credentials are options of their own, which the API's primary security
+scheme binds: `apikey` for an API key, `token` for a bearer token, `username`
+and `password` for HTTP Basic, and `key.id` and `key.secret` for a signing key.
 
-Where no record moves an option, each sits where it always has (`base`,
-`apikey`, `secret`), and the output is the same as before.
+- `seneca-provider` hands the keymap's `apikey` to the SDK at the path of the
+  first credential the scheme binds, and the keymap's `secret` at the path of
+  the second. Its documents and generated tests name the base URL, headers,
+  path fragments and fetch override at theirs, and leave out an option the
+  model retires. The keymap's own keys, `apikey`, `api` and `secret`, belong to
+  the provider convention and do not move.
+- `postman` names each variable that stands for a client option after the
+  option's path: the server's URL after `base`, the credentials after the
+  options the scheme binds, and the token exchange's after `client.id`,
+  `client.secret` and `refresh`. A model that moves `token` to `login.token`
+  gets an environment asking for `login.token`. A retired option's variable is
+  named after the option, as a request still needs the value. A scheme that
+  signs each request is left out of the collections, and their README says so.
 
-Reading the records needs `@voxgig/sdkgen` 4.67.0 or later, the first release
-that gives a target each option's path. With an older generator, the targets'
-components do not compile. The package's peer range starts later, at 4.76.0,
-the first release whose helpers take a language rather than its name: each
-target carries the language it writes in its own module, and `postman` hands
-the ts SDK's phrasing to sdkgen from there.
+Where no record moves an option, each variable is named after the option it
+stands for: `base`, the credentials the scheme binds, and the token exchange's
+`client.id`, `client.secret` and `refresh`.
+
+Both targets need `@voxgig/sdkgen` 5.0.0 or later, the first release that
+generates the option table they declare. An older generator does not compile
+their model files, where `option` is a flag. The ts SDK's phrasing that
+`postman` hands to sdkgen comes from the language module the target carries.
 
 ## Custom actions reach Seneca as `action$`
 
@@ -241,17 +247,37 @@ clean up after themselves, by naming their folders with `-i`.
 
 **Credentials stay out of the files.** The environment carries an empty slot
 for the one credential a run needs, and one for the password of HTTP Basic;
-`postman/README.md` names them. With the API key, that is `apikey`, sent where
-the API's scheme puts it, and the password is `secret`, unless the project's
-model moves those options. Where the project's model switches the SDK's token
+`postman/README.md` names them. Each is named after the client option the
+API's scheme binds: `apikey` for an API key, `token` for a bearer token, and
+`username` and `password` for HTTP Basic, unless the project's model moves
+those options. Where the project's model switches the SDK's token
 exchange on (`main: kit: feature: secrets: config: options: exchange: active:
 true`), the collections make the exchange once a run, as the SDK does, and take
 `access_token` as given when it is set: the client-credentials grant asks for
-`client_id` and `client_secret`, and the refresh grant for `refresh_token`,
-sent in the media type and fields the token endpoint declares. Where the
-definition at hand does not declare them, the collections make no exchange and
-ask for `access_token`. With the exchange off, no exchange is written, even
-where the definition describes a token endpoint.
+`client.id` and `client.secret`, and the refresh grant for `refresh`, named
+after the client options the SDK's exchange reads and sent in the media type
+and fields the token endpoint declares. Where the definition at hand does not
+declare them, the collections make no exchange and ask for `access_token`.
+With the exchange off, no exchange is written, even where the definition
+describes a token endpoint.
+
+**Upgrading from sdkgen 4: a saved environment asks for the old names.** The
+target now names every variable after the client option the SDK reads, so an
+environment saved from collections it generated with sdkgen 4 needs these
+variables renamed. A newly generated environment has the new names already.
+
+| Credential | With sdkgen 4 | With sdkgen 5 |
+|---|---|---|
+| Bearer token | `apikey` | `token` |
+| HTTP Basic | `apikey` and `secret` | `username` and `password` |
+| Token exchange, refresh grant | `refresh_token` | `refresh` |
+| Token exchange, client-credentials grant | `client_id` and `client_secret` | `client.id` and `client.secret` |
+
+An API key keeps `apikey`, and `access_token`, which is not a client option,
+keeps its name. Where the project's model moves one of these options, the
+variable is named at the option's path instead. An API whose primary scheme
+signs each request gets no credential variable at all: the collections leave
+the signature for you to add, and their README says so.
 
 **Requests come from the model**, so they send what the SDK sends: the same
 routes, parameters under the definition's names, and the credential where the

@@ -114,11 +114,14 @@ function apiModel(consumer, api, extra = '', name = api) {
 }
 
 
-// The option records sdkgen's moved-options lanes generate from, as they are there.
+// The option records sdkgen's moved-options lanes generate from, as they are
+// there, less the feature options: these models carry no feature.
 const MOVED_OPTIONS = `
 main: kit: option: {
   apikey: { path: 'login.value', was: ['apikey'] }
   password: { path: 'login.pass', was: ['secret'] }
+  'key.id': { path: 'signer.ident', was: ['apikey'] }
+  'key.secret': { path: 'signer.code', was: ['secret'] }
   headers: { path: 'request.headers', was: ['headers'] }
   params: { path: 'request.params', was: ['params'] }
   base: { path: 'endpoint.base', was: ['base'] }
@@ -134,8 +137,7 @@ main: kit: option: {
   'tls.fingerprint': { path: 'trust.fingerprint', was: ['tls.fingerprint'] }
   'limit.buffer': { path: 'limit.buffer', was: ['maxBuffer'] }
   auth: { path: 'security', was: ['auth'] }
-  'auth.basic': { path: 'security.basic', was: ['auth.basic'] }
-  'auth.in': { path: 'security.in', was: ['auth.in'] }
+  'auth.active': { path: 'security.active', was: ['auth.active'] }
   'auth.name': { path: 'security.name', was: ['auth.name'] }
   'auth.prefix': { path: 'security.prefix', was: ['auth.prefix'] }
   'auth.scheme': { path: 'security.scheme', was: ['auth.scheme'] }
@@ -146,10 +148,11 @@ main: kit: option: {
   'clean.min': { path: 'redact.min', was: ['clean.min'] }
   'clean.values': { path: 'redact.values', was: ['clean.values'] }
   extend: { active: false, reason: 'not in this SDK' }
-  'feature.retry.count': { path: 'feature.retry.attempts', was: ['feature.retry.retries'] }
-  'feature.retry.delay.min': { path: 'retry.delay.min', was: ['feature.retry.minDelay'] }
 }
 `
+
+// The user name of HTTP Basic, which those lanes leave where it is.
+const MOVED_USER = `main: kit: option: username: { path: 'login.user' }\n`
 
 // What sdkgen's moved corpus lane also requires: only a test client may leave
 // this option unset.
@@ -157,5 +160,6 @@ const MOVED_REQUIRED = `main: kit: option: 'auth.scheme': required: true\n`
 
 
 module.exports = {
-  PKG, DEF_DIR, defs, buildApi, apiModel, check, compileConsumer, MOVED_OPTIONS, MOVED_REQUIRED,
+  PKG, DEF_DIR, defs, buildApi, apiModel, check, compileConsumer, MOVED_OPTIONS, MOVED_USER,
+  MOVED_REQUIRED,
 }

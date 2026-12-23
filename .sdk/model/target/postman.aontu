@@ -12,7 +12,7 @@ main: kit: target: postman: {
   base: 'BASE'
   srcfeature: false
   # It reads and names each client option at the path its record gives.
-  provides: { option: true }
+  provides: { option: 5 }
 
   phase: {
     entity:     { active: false }

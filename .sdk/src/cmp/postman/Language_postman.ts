@@ -27,6 +27,7 @@ const TS_LANG: Language = {
   example: {
     nul: 'null',
     pair: (name, value) => `${jsKey(name)}: ${value}`,
+    bind: (call) => (call.isVoid ? 'await ' : `const ${call.resultVar} = await `) + call.expr,
   },
 }
 
