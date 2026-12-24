@@ -18,10 +18,10 @@ import {
 
 import {
   Tests, Scripts, Workflow, Readme, Docs, SdkPin, SDK_SRC_DIR,
-  saveRefuses, saveRefusedOp, placeOption,
+  saveRefuses, saveRefusedOp, placeOption, canonSplit,
 } from './Extras_seneca-provider'
 import { Gitignore } from './Gitignore_seneca-provider'
-import { jsKey, jsProp } from './Language_seneca-provider'
+import { jsKey, jsProp, jsQuote } from './Language_seneca-provider'
 import { Makefile } from './Makefile_seneca-provider'
 import {
   standaloneBuilder, sdkIdentity, checkSdkSource,
@@ -567,6 +567,7 @@ const Main = cmp(function Main(props: any) {
   const provider = {
     Name, lower, ENV, sdkClass, pluginName, fileBase,
     sdkPkg, sdkVersion, entities,
+    canonSplit: canonSplit([lower, ...entities.map((e: any) => e.name)]),
     sdkDep,
     standalone,
     // Whether that dependency comes from outside a registry. The generated
@@ -1471,7 +1472,23 @@ ${actionBranch('remove',
         }
       })
 
-      Content(`
+      Content(`${!provider.canonSplit ? '' : `
+  // @seneca/provider makes each result from its canon written as one string,
+  // which seneca-entity cannot read while a part of it holds a character
+  // other than a letter, digit or underscore. Made from the parts, a result
+  // keeps the canon its message was sent to, so a save$ on it comes back here.
+  for (const entname of Object.keys(entity)) {
+    for (const cmd of Object.keys(entity[entname].cmd)) {
+      const action = entity[entname].cmd[cmd].action
+      entity[entname].cmd[cmd].action =
+        function(this: any, _entize: any, msg: any, meta: any) {
+          const entize = (data: any) =>
+            this.entity('provider', ${jsQuote(provider.lower)}, entname).data$(data)
+          return action.call(this, entize, msg, meta)
+        }
+    }
+  }
+`}
   entityBuilder(this, {
     provider: {
       name: '${provider.lower}',

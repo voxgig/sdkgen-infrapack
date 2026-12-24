@@ -5,12 +5,43 @@ import {
   pointSegments,
 } from '@voxgig/sdkgen'
 
-import { jsKey, jsProp } from './Language_seneca-provider'
+import { jsKey, jsProp, jsQuote } from './Language_seneca-provider'
 
 
 
 
 const SDK_SRC_DIR = '.sdksrc'
+
+
+// seneca-entity reads each part of a canon written as one string as a run of
+// letters, digits and underscores, so a part holding anything else is passed
+// to it as an argument of its own.
+export function canonSplit(parts: string[]): boolean {
+  return !parts.every((part) => /^\w+$/.test(part))
+}
+
+
+// The arguments to seneca.entity() that name one of the provider's entities.
+function entityArgs(provider: any, name: string): string {
+  const parts = ['provider', provider.lower, name]
+  return provider.canonSplit ?
+    parts.map(jsQuote).join(', ') : jsQuote(parts.join('/'))
+}
+
+
+function canonSplitNote(provider: any, name: string): string {
+  return !provider.canonSplit ? '' : `
+\`seneca-entity\` stops reading a canon passed as one string at the first
+character other than a letter, digit, underscore or slash, so the string
+\`'provider/${provider.lower}/${name}'\` names another entity, which this
+plugin never answers. Pass the parts as separate arguments, as every example
+here does:
+
+\`\`\`js
+seneca.entity(${entityArgs(provider, name)})
+\`\`\`
+`
+}
 
 
 const SdkPin = cmp(function SdkPin(props: any) {
@@ -383,7 +414,7 @@ function liveParentSetup(provider: any, e: any, ind: string): string {
     return `${ind}  // ${e.name} records hang off ${pe.name} records, so the ${p} has to
 ${ind}  // come FROM THE SERVER. This database is not ours to seed.
 ${ind}  const ${pv} = await seneca
-${ind}    .entity('provider/${provider.lower}/${pe.name}')
+${ind}    .entity(${entityArgs(provider, pe.name)})
 ${ind}    .list\$()
 
 ${ind}  if (0 === ${pv}.length) return t.skip('no ${pe.name} to attach a ${e.name} to')
@@ -479,7 +510,7 @@ ${ind}  }
 
   return `${ind}it('${e.name}-crud', async (${live ? 't' : ''}) => {
 ${live ? `${ind}  if (!live) return t.skip(noServer())\n` : ''}${ind}  const seneca = await ${mk}
-${ind}  const ent = seneca.entity('provider/${provider.lower}/${e.name}')
+${ind}  const ent = seneca.entity(${entityArgs(provider, e.name)})
 
 ${setup}${ind}  // Seneca's convention: an entity WITHOUT an id is a create.${true === e.rkoncreate ?
     ` This API
@@ -688,6 +719,8 @@ if ('undefined' !== typeof module) {
 
 const { describe, it, before } = require('node:test')
 const assert = require('node:assert')
+const Fs = require('node:fs')
+const Path = require('node:path')
 
 const Seneca = require('seneca')
 
@@ -751,7 +784,7 @@ describe('${provider.fileBase}', () => {
           Content(`
   it('${e.name}-list', async () => {
     const seneca = await makeSeneca()
-    const list = await seneca.entity('provider/${provider.lower}/${e.name}').list$()
+    const list = await seneca.entity(${entityArgs(provider, e.name)}).list$()
 
     assert.equal(list.length, 2)
 
@@ -772,7 +805,7 @@ describe('${provider.fileBase}', () => {
   it('${e.name}-load', async () => {
     const seneca = await makeSeneca()
     const found = await seneca
-      .entity('provider/${provider.lower}/${e.name}')
+      .entity(${entityArgs(provider, e.name)})
       .load$('${entIdLiteral(e, '0')}')
 
     assert.equal(found.id, '${entIdLiteral(e, '0')}')
@@ -794,7 +827,7 @@ describe('${provider.fileBase}', () => {
   it('${e.name}-load-missing', async () => {
     const seneca = await makeSeneca()
     const missing = await seneca
-      .entity('provider/${provider.lower}/${e.name}')
+      .entity(${entityArgs(provider, e.name)})
       .load$('${entIdLiteral(e, '-nosuch')}')
 
     assert.equal(missing, null)
@@ -834,7 +867,7 @@ describe('${provider.fileBase}', () => {
     const seneca = await makeSeneca()
 
     await assert.rejects(
-      () => seneca.entity('provider/${provider.lower}/${e.name}').${call},
+      () => seneca.entity(${entityArgs(provider, e.name)}).${call},
       /id must be '${shapeRe}'/,
     )
   })
@@ -866,7 +899,7 @@ describe('${provider.fileBase}', () => {
     const seneca = await makeSeneca()
 
     await assert.rejects(
-      () => seneca.entity('provider/${provider.lower}/${e.name}').${call},
+      () => seneca.entity(${entityArgs(provider, e.name)}).${call},
       /${regexLiteral(key)} is required/,
     )
   })
@@ -878,7 +911,7 @@ describe('${provider.fileBase}', () => {
   it('${e.name}-list', async () => {
     const seneca = await makeSeneca()
     const list = await seneca
-      .entity('provider/${provider.lower}/${e.name}')
+      .entity(${entityArgs(provider, e.name)})
       .list$({ ${pairs} })
 
     assert.equal(list.length, 2)
@@ -902,7 +935,7 @@ describe('${provider.fileBase}', () => {
   it('${e.name}-load', async () => {
     const seneca = await makeSeneca()
     const found = await seneca
-      .entity('provider/${provider.lower}/${e.name}')
+      .entity(${entityArgs(provider, e.name)})
       .load$({ ${queryPairs(e, false)}id: '${entIdLiteral(e, '0')}' })
 
     assert.equal(found.id, '${entIdLiteral(e, '0')}')
@@ -916,7 +949,7 @@ ${!loadHasKey(e) ? '' : `
   it('${e.name}-load-missing', async () => {
     const seneca = await makeSeneca()
     const missing = await seneca
-      .entity('provider/${provider.lower}/${e.name}')
+      .entity(${entityArgs(provider, e.name)})
       .load$({ ${queryPairs(e, false)}id: '${entIdLiteral(e, '-nosuch')}' })
 
     assert.equal(missing, null)
@@ -1018,7 +1051,7 @@ ${!loadHasKey(e) ? '' : `
     const seneca = await makeSeneca()
 
     await assert.rejects(
-      () => seneca.entity('provider/${provider.lower}/${e.name}').${call},
+      () => seneca.entity(${entityArgs(provider, e.name)}).${call},
       /has no ${cmd} route for one ${e.name}/,
     )
   })
@@ -1048,7 +1081,7 @@ ${!loadHasKey(e) ? '' : `
     const seneca = await makeSeneca()
 
     await assert.rejects(
-      () => seneca.entity('provider/${provider.lower}/${e.name}').${call},
+      () => seneca.entity(${entityArgs(provider, e.name)}).${call},
       /has no ${op} route for ${regexLiteral(e.name)}, only the action/,
     )
   })
@@ -1068,7 +1101,7 @@ ${!loadHasKey(e) ? '' : `
     const seneca = await makeSeneca()
 
     await assert.rejects(
-      () => seneca.entity('provider/${provider.lower}/${e.name}')
+      () => seneca.entity(${entityArgs(provider, e.name)})
         .make$({ ${pairs}id: '${entIdLiteral(e, '0')}' })
         .directive$({ action$: 'no_such_action' })
         .save$(),
@@ -1085,7 +1118,7 @@ ${!loadHasKey(e) ? '' : `
     const seneca = await makeSeneca()
 
     await assert.rejects(
-      () => seneca.entity('provider/${provider.lower}/${e.name}')
+      () => seneca.entity(${entityArgs(provider, e.name)})
         .list$({ ${pairs}action$: 'no_such_action' }),
       /action\\$ "no_such_action" is not an action/,
     )
@@ -1106,7 +1139,7 @@ ${!loadHasKey(e) ? '' : `
   // not run on a call that did not ask for it.
   it('${e.name}-save-without-action', async () => {
     const seneca = await makeSeneca()
-    const ent = seneca.entity('provider/${provider.lower}/${e.name}')
+    const ent = seneca.entity(${entityArgs(provider, e.name)})
 
     const loaded = await ent.load$({ ${queryPairs(e, false)}id: '${entIdLiteral(e, '0')}' })
     loaded.${mut} = 'plain-${mut}'
@@ -1130,7 +1163,7 @@ ${!loadHasKey(e) ? '' : `
     let err = null
 
     try {
-      await seneca.entity('provider/${provider.lower}/${e.name}')
+      await seneca.entity(${entityArgs(provider, e.name)})
         .make$({ ${pairs}id: '${entIdLiteral(e, '0')}' })
         .directive$({ action$: '${act.action}' })
         .save$()
@@ -1166,7 +1199,7 @@ ${!loadHasKey(e) ? '' : `
       if (!live) return t.skip(noServer())
       const seneca = await makeSeneca(liveOpts())
 
-      const list = await seneca.entity('provider/${provider.lower}/${subject.name}').list$()
+      const list = await seneca.entity(${entityArgs(provider, subject.name)}).list$()
 
       assert.ok(Array.isArray(list))
       if (0 < list.length) {
@@ -1196,7 +1229,7 @@ ${!loadHasKey(e) ? '' : `
 
 ${liveParentSetup(provider, subject, '    ')}      assert.equal(
         await seneca
-          .entity('provider/${provider.lower}/${subject.name}')
+          .entity(${entityArgs(provider, subject.name)})
           .load$(${missing}),
         null,
       )
@@ -1227,8 +1260,14 @@ ${liveParentSetup(provider, subject, '    ')}      assert.equal(
     // section: a pull_request build checks out the merge ref, and the
     // publish build checks out a tag as a detached HEAD. Neither says
     // anything about what the default branch is, so skip rather than fail.
+    //
+    // Only a repository root has a .git/config. Maintain reads it unless
+    // check_default is excluded, and throws before any check runs when it is
+    // missing, as it is for a provider generated into a folder of a larger
+    // repository: the branch there is that repository's, not this package's.
     if ('pull_request' === process.env.GITHUB_EVENT_NAME ||
-        'tag' === process.env.GITHUB_REF_TYPE) {
+        'tag' === process.env.GITHUB_REF_TYPE ||
+        !Fs.existsSync(Path.join(process.cwd(), '.git', 'config'))) {
       exclude.push('check_default')
     }
 
@@ -1373,7 +1412,7 @@ async function run() {
       each(provider.entities.filter((e: any) => e.cmds.includes('list')), (e: any) => {
         if (0 === e.parents.length) {
           Content(`  console.log('${e.name.toUpperCase()}', await seneca
-    .entity('provider/${provider.lower}/${e.name}')
+    .entity(${entityArgs(provider, e.name)})
     .list$())
 
 `)
@@ -1387,7 +1426,7 @@ async function run() {
           // rather than emitting a call that cannot work.
           Content(`  // ${e.name}: needs ${e.parents.join(', ')}; no listable parent to take
   // one from, so supply it yourself:
-  //   await seneca.entity('provider/${provider.lower}/${e.name}')
+  //   await seneca.entity(${entityArgs(provider, e.name)})
   //     .list$({ ${e.parents.map((k: string) => `${jsKey(k)}: '...'`).join(', ')} })
 
 `)
@@ -1396,12 +1435,12 @@ async function run() {
 
         const key = e.parents[0]
         Content(`  const ${parent.name}s = await seneca
-    .entity('provider/${provider.lower}/${parent.name}')
+    .entity(${entityArgs(provider, parent.name)})
     .list$()
 
   if (0 < ${parent.name}s.length) {
     console.log('${e.name.toUpperCase()}', await seneca
-      .entity('provider/${provider.lower}/${e.name}')
+      .entity(${entityArgs(provider, e.name)})
       .list$({ ${jsKey(key)}: ${parent.name}s[0].id }))
   }
 
@@ -1444,7 +1483,7 @@ async function run() {
             `this API keys ${subject.name} records by \`${subject.rk}\` and the create\n  // request requires it, so it is sent and comes back as the id.` :
             'the API assigns the id, so none is supplied here.'}
   let ${subject.name} = await seneca
-    .entity('provider/${provider.lower}/${subject.name}')
+    .entity(${entityArgs(provider, subject.name)})
     .make$({ ${make} })
     .save$()
   console.log('CREATED', ${subject.name})
@@ -1470,7 +1509,7 @@ async function run() {
         if (subject.cmds.includes('load')) {
           Content(`    console.log(
       'LOADED',
-      await seneca.entity('provider/${provider.lower}/${subject.name}').load$(id)
+      await seneca.entity(${entityArgs(provider, subject.name)}).load$(id)
     )
 
 `)
@@ -1492,13 +1531,13 @@ async function run() {
           Content(`    // ${child.name} records hang off ${subject.name} records, so this one
     // goes under the ${subject.name} just created — and comes back off again.
     const ${child.name} = await seneca
-      .entity('provider/${provider.lower}/${child.name}')
+      .entity(${entityArgs(provider, child.name)})
       .make$({ ${jsKey(ckey)}: id${'' === cmake ? '' : ', ' + cmake} })
       .save$()
     console.log('${child.name.toUpperCase()} CREATED', ${child.name})
 
     await seneca
-      .entity('provider/${provider.lower}/${child.name}')
+      .entity(${entityArgs(provider, child.name)})
       .remove$({ ${jsKey(ckey)}: id, ${cidf}: ${child.name}.${cidf} })
     console.log('${child.name.toUpperCase()} REMOVED')
 
@@ -1507,7 +1546,7 @@ async function run() {
 
         Content(`  }
   finally {
-    await seneca.entity('provider/${provider.lower}/${subject.name}').remove$(id)
+    await seneca.entity(${entityArgs(provider, subject.name)}).remove$(id)
     console.log('REMOVED', id)
   }
 `)
@@ -1515,7 +1554,7 @@ async function run() {
           Content(`
   console.log(
     'AFTER REMOVE (expect null)',
-    await seneca.entity('provider/${provider.lower}/${subject.name}').load$(id)
+    await seneca.entity(${entityArgs(provider, subject.name)}).load$(id)
   )
 `)
         }
@@ -1889,7 +1928,7 @@ await seneca.ready()
 `)
     if (subject.cmds.includes('list')) {
       Content(`const ${subject.name}s = await seneca
-  .entity('provider/${provider.lower}/${subject.name}').list$()
+  .entity(${entityArgs(provider, subject.name)}).list$()
 `)
     }
     if (subject.cmds.includes('load')) {
@@ -1902,7 +1941,7 @@ await seneca.ready()
           `{ ` + subject.parents.map((p: string) => `${jsKey(p)}: 'some-${p}'`).join(', ') +
           `, id: 'some-id' }`
       Content(`const ${subject.name} = await seneca
-  .entity('provider/${provider.lower}/${subject.name}').load$(${loadArg})
+  .entity(${entityArgs(provider, subject.name)}).load$(${loadArg})
 `)
     }
     Content(`\`\`\`
@@ -1935,7 +1974,7 @@ npm install seneca seneca-entity seneca-promisify @seneca/provider @seneca/env
 
 Each API entity is exposed as a Seneca entity under
 \`provider/${provider.lower}/<entity>\`.
-
+${canonSplitNote(provider, subject.name)}
 | Seneca entity | Commands | Fields |
 | --- | --- | --- |
 `)
@@ -2002,7 +2041,7 @@ does have. It never falls back to the plain command.
 action's payload:
 
 \`\`\`js
-const ${saver.name} = seneca.entity('provider/${provider.lower}/${saver.name}')
+const ${saver.name} = seneca.entity(${entityArgs(provider, saver.name)})
 
 await ${saver.name}
   .make$({ id: 'some-id', /* ...the action's own arguments */ })
@@ -2030,7 +2069,7 @@ await ${saver.name}
         Content(`On \`${firstAct.cmd}$\`, pass it in the query:
 
 \`\`\`js
-await seneca.entity('provider/${provider.lower}/${first.name}')
+await seneca.entity(${entityArgs(provider, first.name)})
   .${firstAct.cmd}$({ action$: '${firstAct.action}' })
 \`\`\`
 
@@ -2185,7 +2224,6 @@ const DocTutorial = cmp(function DocTutorial(props: any) {
     /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(String(k)) ? String(k) : `'${k}'`
   const plural = (n: string) =>
     n.endsWith('s') ? `${ident(n)}List` : `${ident(n)}s`
-  const canon = (n: string) => `provider/${provider.lower}/${n}`
   const entOf = (name: string) =>
     provider.entities.find((e: any) => e.name === name) || null
 
@@ -2285,7 +2323,7 @@ const DocTutorial = cmp(function DocTutorial(props: any) {
     `  // ${subject.name} records live under ${subjParent.name} records in the API,
   // so every ${subject.name} call needs a ${subject.parents[0]}.
   const ${plural(subjParent.name)} = await seneca
-    .entity('${canon(subjParent.name)}')
+    .entity(${entityArgs(provider, subjParent.name)})
     .list$()
   const ${ident(subject.parents[0])} = ${plural(subjParent.name)}[0].id
 
@@ -2540,7 +2578,7 @@ ${'list' === noteAt ? nestedNote : ''}Replace the \`console.log(info)\` line wit
 
 \`\`\`js
 ${subjPre}  const ${subjVar} = await seneca
-    .entity('${canon(subject.name)}')
+    .entity(${entityArgs(provider, subject.name)})
     .list$(${listArg})
 
   console.log('Found ' + ${subjVar}.length + ' ${subject.name} record(s):')
@@ -2574,7 +2612,7 @@ ${'load' === noteAt ? nestedNote : ''}Add:
 
 \`\`\`js
   const one = await seneca
-    .entity('${canon(subject.name)}')
+    .entity(${entityArgs(provider, subject.name)})
     .load$(${oneArg(firstId)})
 
   console.log('loaded', one.${idf}${0 < shown.length ? `, one.${shown[0].name}` : ''})
@@ -2592,7 +2630,7 @@ that is not there:
 `)
       Content(`\`\`\`js
   const missing = await seneca
-    .entity('${canon(subject.name)}')
+    .entity(${entityArgs(provider, subject.name)})
     .load$(${oneArg(`'nosuch${subject.name}'`)})
 
   console.log('missing =', missing)   // null
@@ -2620,7 +2658,7 @@ so add:
       Content(`\`\`\`js
   // Create: make$ builds an entity, save$ persists it.
   let ${subjOne} = await seneca
-    .entity('${canon(subject.name)}')
+    .entity(${entityArgs(provider, subject.name)})
     .make$({ ${makeFields.join(', ')} })
     .save$()
 
@@ -2657,7 +2695,7 @@ that:
 
 \`\`\`js
   await seneca
-    .entity('${canon(subject.name)}')
+    .entity(${entityArgs(provider, subject.name)})
     .remove$(${oneArg(`${subjOne}.${idf}`)})
 \`\`\`
 
@@ -2669,7 +2707,7 @@ that:
   console.log(
     'after remove:',
     await seneca
-      .entity('${canon(subject.name)}')
+      .entity(${entityArgs(provider, subject.name)})
       .load$(${oneArg(`${subjOne}.${idf}`)})
   )   // null
 \`\`\`
@@ -2710,7 +2748,7 @@ They behave the same way on every entity this plugin exposes.
 
       const cpre = (live && reuse !== cval) ?
         `  const ${plural(childParent.name)} = await seneca
-    .entity('${canon(childParent.name)}')
+    .entity(${entityArgs(provider, childParent.name)})
     .list$()
   const ${ident(ckey)} = ${plural(childParent.name)}[0].id
 
@@ -2734,7 +2772,7 @@ call needs a \`${ckey}\` in its query:
 
       if (child.cmds.includes('list')) {
         Content(`${cpre}  const ${plural(child.name)} = await seneca
-    .entity('${canon(child.name)}')
+    .entity(${entityArgs(provider, child.name)})
     .list$({ ${cargs.join(', ')} })
 
   console.log('found ' + ${plural(child.name)}.length + ' ${child.name} record(s)')
@@ -2742,7 +2780,7 @@ call needs a \`${ckey}\` in its query:
       }
       else {
         Content(`${cpre}  const found = await seneca
-    .entity('${canon(child.name)}')
+    .entity(${entityArgs(provider, child.name)})
     .load$({ ${cargs.concat([`${qkey(cidf)}: '${child.name}0'`]).join(', ')} })
 
   console.log('found', found.${cidf})
@@ -2758,7 +2796,7 @@ needed, rather than letting a half-built URL come back as a puzzling
 \`\`\`js
   // throws: ${provider.pkgName}: ${child.name} ${cop}: ${ckey} is required
   await seneca
-    .entity('${canon(child.name)}')
+    .entity(${entityArgs(provider, child.name)})
     .${'list' === cop ? 'list$()' : `load$('${child.name}0')`}
 \`\`\`
 
@@ -2872,8 +2910,6 @@ const DocHowto = cmp(function DocHowto(props: any) {
       able[0] || null
   }
 
-  const canon = (e: any) => `provider/${provider.lower}/${e.name}`
-
   // Seneca's key, on every entity: the provider translates it to whatever
   // the API calls it. `apiKey` is that name, for the SDK-direct examples.
   const idf = (_e: any) => 'id'
@@ -2979,7 +3015,7 @@ const DocHowto = cmp(function DocHowto(props: any) {
 
 \`\`\`js
 const ${eList.name}s = await seneca
-  .entity('${canon(eList)}')
+  .entity(${entityArgs(provider, eList.name)})
   .list$(${listArgs(eList)})
 \`\`\`
 
@@ -3002,7 +3038,7 @@ the parent's id; see [${NESTED_TITLE}](${anchor(NESTED_TITLE)}).` : ''}`)
 
 \`\`\`js
 const ${eLoad.name} = await seneca
-  .entity('${canon(eLoad)}')
+  .entity(${entityArgs(provider, eLoad.name)})
   .load$(${oneArgs(eLoad)})
 \`\`\`
 ${'id' === apiKey(eLoad) ? '' : `
@@ -3015,7 +3051,7 @@ it does not throw, so test the value rather than wrapping the call:
 
 \`\`\`js
 const missing = await seneca
-  .entity('${canon(eLoad)}')
+  .entity(${entityArgs(provider, eLoad.name)})
   .load$(${0 === eLoad.parents.length ? `'nosuch'` :
     `{ ${parentArgs(eLoad)}, ${idf(eLoad)}: 'nosuch' }`})
 
@@ -3040,7 +3076,7 @@ genuinely wrong.`)
 
 \`\`\`js
 const ${eCreate.name} = await seneca
-  .entity('${canon(eCreate)}')
+  .entity(${entityArgs(provider, eCreate.name)})
   .make$(${created})
   .save$()
 
@@ -3071,11 +3107,11 @@ load, change, save:
 
 \`\`\`js${eUpdate.cmds.includes('load') ? `
 const ${eUpdate.name} = await seneca
-  .entity('${canon(eUpdate)}')
+  .entity(${entityArgs(provider, eUpdate.name)})
   .load$(${oneArgs(eUpdate)})
 ` : `
 const ${eUpdate.name} = seneca
-  .entity('${canon(eUpdate)}')
+  .entity(${entityArgs(provider, eUpdate.name)})
   .make$(${literal(0 === eUpdate.parents.length ?
       { [idf(eUpdate)]: `${eUpdate.name}0` } :
       { ...Object.fromEntries(eUpdate.parents.map(
@@ -3098,7 +3134,7 @@ some merge, some replace.`)
   if (null != eRemove) {
     sec('Remove a record', `\`\`\`js
 await seneca
-  .entity('${canon(eRemove)}')
+  .entity(${entityArgs(provider, eRemove.name)})
   .remove$(${oneArgs(eRemove)})
 \`\`\`
 ${0 === eRemove.parents.length ? '' : `
@@ -3134,16 +3170,16 @@ ${nested.map((e: any) =>
 For reads the keys go in the query; for writes they go in the data:
 
 \`\`\`js${n.ops.includes('list') ? `
-await seneca.entity('${canon(n)}').list$({ ${parentArgs(n)} })
+await seneca.entity(${entityArgs(provider, n.name)}).list$({ ${parentArgs(n)} })
 ` : ''}${n.ops.includes('load') ? `
-await seneca.entity('${canon(n)}')
+await seneca.entity(${entityArgs(provider, n.name)})
   .load$({ ${parentArgs(n)}, ${idf(n)}: '${n.name}0' })
 ` : ''}${n.cmds.includes('save') && !saveRefuses(n) ? `
-await seneca.entity('${canon(n)}')
+await seneca.entity(${entityArgs(provider, n.name)})
   .make$(${literal(createData(n))})
   .save$()
 ` : ''}${n.ops.includes('remove') ? `
-await seneca.entity('${canon(n)}')
+await seneca.entity(${entityArgs(provider, n.name)})
   .remove$({ ${parentArgs(n)}, ${idf(n)}: '${n.name}0' })
 ` : ''}\`\`\`
 
@@ -3385,7 +3421,7 @@ and body, before anything leaves the process.
 Raw data becomes a Seneca entity again through \`data$\`:
 
 \`\`\`js
-const ent = seneca.entity('${canon(dpe)}').data$(res.data)
+const ent = seneca.entity(${entityArgs(provider, dpe.name)}).data$(res.data)
 \`\`\``)
   }
 
@@ -3814,7 +3850,7 @@ The plugin registers ${1 === provider.entities.length ?
 A canon carries only the commands its API operations support — an entity the
 API offers no delete for has no \`remove$\` — so the tables below are the
 whole of what each one answers.
-
+${canonSplitNote(provider, subject.name)}
 | Seneca canon | SDK accessor | Route | API key | Parent keys | Commands |
 | ------------ | ------------ | ----- | ------- | ----------- | -------- |
 `)
@@ -3919,13 +3955,13 @@ also defines are passed through unchanged in both directions.
 `)
         if (e.cmds.includes('list')) {
           Content(`const ${e.name}s = await seneca
-  .entity('${canon(e)}')
+  .entity(${entityArgs(provider, e.name)})
   .list$(${0 < e.parents.length ? query(e, []) : ''})
 `)
         }
         if (e.cmds.includes('load')) {
           Content(`const ${e.name} = await seneca
-  .entity('${canon(e)}')
+  .entity(${entityArgs(provider, e.name)})
   .load$(${oneArg(e)})
 `)
         }
@@ -3958,7 +3994,7 @@ id field, so the same call does both.
 \`\`\`js
 // Create — no id.
 const ${s.name} = await seneca
-  .entity('${canon(s)}')
+  .entity(${entityArgs(provider, s.name)})
   .make$({ ${make} })
   .save$()
 
@@ -4188,7 +4224,7 @@ inspecting the status at the call site.
 
 \`\`\`js
 try {
-  await seneca.entity('${canon(subject)}').${errCall}
+  await seneca.entity(${entityArgs(provider, subject.name)}).${errCall}
 }
 catch (err) {
   console.error(err.code, err.status, err.notFound)
@@ -4396,7 +4432,7 @@ The payoff is uniformity. An application reading from ${provider.api}, a
 payment processor and a CRM uses one access pattern for all three:
 
 \`\`\`js
-await seneca.entity('provider/${provider.lower}/${subject.name}').list$()
+await seneca.entity(${entityArgs(provider, subject.name)}).list$()
 await seneca.entity('provider/stripe/charge').list$()
 \`\`\`
 
@@ -4421,7 +4457,15 @@ function entityBuilder supplies. That thinness is the point rather than an
 accident of effort: a provider that is nearly all glue can be read at a glance,
 generated in full, and regenerated when the API moves. Cleverness added here is
 cleverness that has to be maintained against a moving target.
-
+${!provider.canonSplit ? '' : `
+The name \`${provider.lower}\` costs one exception to that. \`@seneca/provider\`
+makes each result from its canon written as one string, and \`seneca-entity\`
+reads each part of such a string as a run of letters, digits and underscores,
+so the result would come back under another canon and a \`save$\` on it would
+go to another store. The plugin replaces the \`entize\` entityBuilder supplies
+with one that makes the result from the parts of the canon, so a record comes
+back under the canon it was asked for.
+`}
 
 ## Two layers of the same idea
 
