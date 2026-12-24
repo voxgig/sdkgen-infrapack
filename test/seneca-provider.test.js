@@ -2109,6 +2109,123 @@ describe('seneca-provider target, from its package', () => {
     })
 
 
+  // seneca-entity reads a canon written as one string only while each part is
+  // a run of word characters: 'provider/demo-api/planet' reads as
+  // -/provider/demo, an entity no provider answers. A live base is declared so
+  // the scripts and the live suite are generated too.
+  test('a provider whose name holds a hyphen addresses its entities by their canon parts',
+    async () => {
+      const { files } = await generateInto(consumer, {
+        model: consumerModel(consumer.sdk,
+          "main: kit: test: live: base: 'http://localhost:9999'\n", API, 'demo-api'),
+      })
+
+      const texts = Object.entries(files)
+        .filter(([p]) => p.startsWith('seneca-provider/') && /\.(js|md|ts)$/.test(p))
+        .map(([p, text]) => [p.slice('seneca-provider/'.length), String(text)])
+      for (const [p, text] of texts) {
+        ok(!text.includes(".entity('provider/demo-api/"),
+          p + ' passes seneca.entity() the canon as one string')
+      }
+
+      const byParts = texts
+        .filter(([, text]) => text.includes(".entity('provider', 'demo-api', 'planet')"))
+        .map(([p]) => p)
+      for (const want of ['README.md', 'doc/explanation.md', 'doc/how-to.md',
+        'doc/reference.md', 'doc/tutorial.md', 'test/demo-api-provider.test.js',
+        'test/live.js', 'test/quick.js']) {
+        ok(byParts.includes(want), want + ' does not address planet by its canon parts')
+      }
+
+      // The canon the provider registers, and the one its results report, stay.
+      const src = String(files['seneca-provider/src/demo-api-provider.ts'])
+      ok(/entityBuilder\(this, \{\s+provider: \{\s+name: 'demo-api',/.test(src),
+        'the provider registers under another name')
+      ok(String(files['seneca-provider/test/demo-api-provider.test.js'])
+        .includes("'provider/demo-api/planet',"),
+      'the suite no longer checks the canon a result reports')
+    })
+
+
+  // @seneca/provider makes each result from the canon as one string, so for a
+  // hyphenated name a result carries another canon and a save$ on it goes to
+  // another store. The generated plugin makes it from the parts instead, and
+  // leaves a provider whose name is a word as it was.
+  test('a provider whose name holds a hyphen makes each result from its canon parts',
+    async () => {
+      async function madeBy(name) {
+        const { files } = await generateInto(consumer, {
+          model: consumerModel(consumer.sdk, '', API, name),
+        })
+        const entity = loadProvider(files, name + '-provider')
+        const made = []
+        const self = {
+          shared: { sdk: recordingSdk([]) },
+          entity: (...canon) => ({ data$: (data) => (made.push(canon), data) }),
+        }
+        const entize = (data) => (made.push('entize'), data)
+        const planet = entity.planet.cmd
+        await planet.list.action.call(self, entize, { q: {}, ent: {} })
+        await planet.load.action.call(self, entize, { q: { id: 'p1' }, ent: {} })
+        await planet.save.action.call(self, entize, saveMsg({ id: 'p1', title: 'Mars' }))
+        return made
+      }
+
+      const parts = ['provider', 'demo-api', 'planet']
+      deepStrictEqual(await madeBy('demo-api'), [parts, parts, parts])
+      deepStrictEqual(await madeBy('demo'), ['entize', 'entize', 'entize'])
+    })
+
+
+  // Maintain reads .git/config unless check_default is excluded, and throws
+  // before any check runs where it is missing: in a provider generated into a
+  // folder of a larger repository, which is no repository root.
+  test('the generated maintain test skips the default-branch check outside a repository root',
+    async () => {
+      const { files } = await generateInto(consumer, {
+        model: consumerModel(consumer.sdk),
+      })
+      const suite = String(files['seneca-provider/test/demo-provider.test.js'])
+
+      async function excluded(root) {
+        const cases = {}
+        const seen = []
+        const stubs = {
+          'node:test': {
+            describe: (...args) => args.pop()(),
+            it: (name, fn) => { cases[name] = fn },
+            before: () => { },
+          },
+          'node:assert': require('node:assert'),
+          'node:fs': Fs,
+          'node:path': Path,
+          '@seneca/maintain': { Maintain: async (opts) => { seen.push(opts.exclude) } },
+        }
+        const req = (id) => stubs[id] || {}
+        const proc = { env: {}, platform: 'linux', cwd: () => root }
+        new Function('require', 'module', 'exports', 'process', suite)(req, {}, {}, proc)
+        ok(null != cases.maintain, 'the suite has no maintain test')
+        await cases.maintain()
+        strictEqual(seen.length, 1)
+        return seen[0]
+      }
+
+      const dir = Fs.mkdtempSync(Path.join(Os.tmpdir(), 'infrapack-maintain-'))
+      try {
+        ok((await excluded(dir)).includes('check_default'),
+          'check_default runs where there is no .git/config')
+
+        Fs.mkdirSync(Path.join(dir, '.git'))
+        Fs.writeFileSync(Path.join(dir, '.git', 'config'), '[branch "main"]\n')
+        ok(!(await excluded(dir)).includes('check_default'),
+          'check_default is skipped at a repository root')
+      }
+      finally {
+        Fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+
   // THE `action$` DIRECTIVE.
   //
   // apidef folds a non-CRUD verb into an ordinary op as an extra point marked

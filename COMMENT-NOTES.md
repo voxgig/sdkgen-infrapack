@@ -10,6 +10,10 @@ The name an unrelated API `id` is parked under is derived from the provider's ow
 
 An operation whose every route is an action has no route of its own, and the SDK sends that action for the plain call. The provider treats such an operation as absent wherever it routes or documents a plain call, keeps the command while an action reaches it, and refuses the plain call by name. A save without an id names no record to update, so where the only create route is an action it is refused; with an id it still updates.
 
+seneca-entity reads a canon written as one string only while each part is a run of letters, digits and underscores, and cuts `provider/voxgig-solardemo/planet` short at the hyphen. Where a part is anything else, every emitted `seneca.entity()` call passes the parts as separate arguments, and the plugin gives each action an `entize` that makes its result from the parts, since `@seneca/provider` makes results from the one-string form. A provider whose parts are all words keeps the one-string form and regenerates unchanged. The canon a provider registers is the same either way, as its message patterns are objects.
+
+The generated suite skips `check_default` where there is no `.git/config`, as in a provider generated into a folder of a larger repository: `@seneca/maintain` reads that file for the check and otherwise throws before any check runs.
+
 Sources: [provider main](.sdk/src/cmp/seneca-provider/Main_seneca-provider.ts), [provider extras](.sdk/src/cmp/seneca-provider/Extras_seneca-provider.ts), [ignore-file generator](.sdk/src/cmp/seneca-provider/Gitignore_seneca-provider.ts).
 
 ## Postman collections

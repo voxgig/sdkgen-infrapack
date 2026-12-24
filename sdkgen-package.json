@@ -3,7 +3,7 @@
     "package": 1
   },
   "name": "@voxgig/sdkgen-infrapack",
-  "version": "0.0.24",
+  "version": "0.0.25",
   "engines": {
     "sdkgen": ">=5.0.0"
   },
